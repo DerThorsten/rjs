@@ -4,6 +4,9 @@ tests/page.html) and the demo page (site/index.html).
     python tests/test_browser.py [--threads] [--demo-url URL] [-v]
 
 --threads: the threaded runtime (env/r-env.mt.tar.gz).
+--plain: only the demo test, on a server that does not send the headers for
+cross-origin isolation (as GitHub Pages): with --threads the page's service
+worker (demo/coi.js) must add them.
 --demo-url: only the demo test, against a deployed page.
 """
 
@@ -136,13 +139,14 @@ def main():
     threads = "--threads" in sys.argv
     demo_url = sys.argv[sys.argv.index("--demo-url") + 1] if "--demo-url" in sys.argv else None
     checks = Checks(("threads" if threads else "no threads") + (", deployed" if demo_url else ""))
-    server, base = start()
+    plain = "--plain" in sys.argv
+    server, base = start(isolated=not plain)
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page()
         page.on("pageerror", lambda error: print(f"     [page error] {error}"))
         try:
-            if not demo_url:
+            if not demo_url and not plain:
                 bridge(page, base, threads, checks)
             demo(page, demo_url or f"{base}/site/index.html", threads, checks)
         finally:

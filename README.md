@@ -138,6 +138,14 @@ pixi run build-mt     # dist/rjs-runtime.mt.js + .wasm
 pixi run test         # both builds, node test, browser tests (headless chromium)
 pixi run serve        # the demo: http://127.0.0.1:8123/
 pixi run npm-pack     # what the npm package would hold
+pixi run recipe       # the draft conda recipe (recipe/), built with rattler-build into output/
 ```
 
-`recipe/` is a draft of the conda recipe for emscripten-forge.
+The tests: `tests/cases.js` (the bridge: values, calls, callbacks, errors both ways, references, async,
+threads) runs in node and in a page, with both builds; `tests/test_browser.py` also drives the demo page
+(types code, clicks Run and Stop, moves the mouse, reads the canvas back), once more on a server without
+the isolation headers. `.github/workflows/pages.yaml` runs all of it and publishes the demo.
+
+Two packagings, as pyjs has them, both not published yet: the npm package (`package.json`: the loader and
+both runtimes in `dist/`, 1.4 MB packed) and the conda package (`recipe/`: `lib_js/rjs/` in the
+environment, one build per R version and ABI flavor).

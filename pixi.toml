@@ -114,9 +114,9 @@ depends-on = ["browsers", "pack", "site"]
 cmd = "python tests/test_browser.py"
 
 [tasks.test-browser-mt]
-description = "The same with the threaded runtime"
+description = "The same with the threaded runtime; the demo also on a server without the isolation headers (service worker)"
 depends-on = ["browsers", "pack-mt", "site"]
-cmd = "python tests/test_browser.py --threads"
+cmd = "python tests/test_browser.py --threads && python tests/test_browser.py --threads --plain"
 
 [tasks.test]
 description = "Build both runtimes, run all tests"
