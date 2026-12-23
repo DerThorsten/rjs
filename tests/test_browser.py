@@ -156,6 +156,94 @@ def demo(page, url, threads, checks):
         print("     no JSPI in this browser: await example not run")
 
 
+def worker(page, url, threads, checks):
+    """The demo with R in a web worker (?worker=1): it draws on an OffscreenCanvas, the page sends the input events."""
+    output = "document.getElementById('output').textContent"
+    background = [17, 17, 17, 255]
+
+    def run(code):
+        page.evaluate("code => window.demo.setCode(code)", code)
+        page.click("#run")
+
+    def wait_output(text, timeout=20_000):
+        try:
+            page.wait_for_function(f"{output}.includes({text!r})", timeout=timeout)
+            return True
+        except Exception:
+            return False
+
+    def pixel(x, y):  # asked from the worker by a message
+        return page.evaluate("([x, y]) => window.demo.pixel(x, y)", [x, y])
+
+    def wait_pixel(x, y, differs_from):
+        for _ in range(50):
+            if pixel(x, y) != differs_from:
+                return True
+            time.sleep(0.1)
+        return False
+
+    page.goto(url + "?worker=1" + ("&threads=1" if threads else ""))
+    page.wait_for_function("window.demo && window.demo.ready", timeout=TIMEOUT)
+    status = page.inner_text("#status")
+    print(f"     status: {status}")
+    checks.check("worker: status line", "in a worker" in status and f"threads: {'yes' if threads else 'no'}" in status, status)
+    jspi = "await (JSPI): yes" in status
+
+    checks.check("worker: the first example prints", wait_output("largest value"), page.evaluate(output))
+    checks.check("worker: and draws", pixel(2, 2) == background, pixel(2, 2))
+    run('ctx <- js$canvas$getContext("2d")\nctx$fillStyle <- "rgb(255, 0, 0)"\nctx$fillRect(0, 0, 480, 360)\nprint(class(js$canvas))\nprint("typed code ran")')
+    checks.check("worker: typed code prints", wait_output("typed code ran"), page.evaluate(output))
+    checks.check("worker: pixel is red", pixel(10, 10) == [255, 0, 0, 255], pixel(10, 10))
+    if threads:
+        run('cat("threads sum", .c("rjs_thread_test", 4L), "\\n")')
+        checks.check("worker: R starts threads (the worker is R's thread)", wait_output("threads sum 2002000"), page.evaluate(output))
+
+    # input events of the page's canvas reach R's listeners
+    page.select_option("#examples", "mouse")
+    time.sleep(0.5)
+    wait_pixel(150, 120, [255, 0, 0, 255])
+    box = page.locator("#canvas").bounding_box()
+    scale = box["width"] / 480
+    for i in range(6):
+        page.mouse.move(box["x"] + (100 + 10 * i) * scale, box["y"] + 120 * scale)
+    checks.check("worker: moving the mouse paints", wait_pixel(150, 120, background), pixel(150, 120))
+    page.mouse.click(box["x"] + 100 * scale, box["y"] + 100 * scale)
+    checks.check("worker: click handled in R", wait_output("cleared (click 1"), page.evaluate(output))
+
+    # a long computation in R: the page goes on
+    page.select_option("#examples", "long computation")
+    time.sleep(0.3)
+    frames = page.evaluate("""() => new Promise((resolve) => {
+        let n = 0;
+        const frame = () => (n++, requestAnimationFrame(frame));
+        frame();
+        setTimeout(() => resolve(n), 1500);
+    })""")
+    checks.check(f"worker: the page stays responsive while R works ({frames} frames in 1.5 s)", frames > 20, frames)
+    checks.check("worker: the computation ends", wait_output("worked for 3 seconds"), page.evaluate(output))
+
+    if jspi:
+        page.select_option("#examples", "async: await")
+        checks.check("worker: js_await (JSPI) and fetch", wait_output("fetched: @derthorsten/rjs"), page.evaluate(output))
+
+    # conda packages (R.install runs in the worker)
+    page.select_option("#examples", "packages: dplyr")
+    checks.check("worker: packages are installed and used", wait_output("A tibble: 3", TIMEOUT), page.evaluate(output))
+
+    # Stop ends the worker, also one that never returns
+    run("repeat {}")
+    time.sleep(0.5)
+    page.click("#stop")
+    try:
+        page.wait_for_function("document.getElementById('status').textContent.startsWith('ready')", timeout=TIMEOUT)
+    except Exception:
+        pass
+    checks.check("worker: Stop ends an endless loop, R starts again", page.inner_text("#status").startswith("ready"), page.inner_text("#status"))
+    run('ctx <- js$canvas$getContext("2d")\nctx$fillStyle <- "rgb(0, 255, 0)"\nctx$fillRect(0, 0, 480, 360)\ncat("alive again\\n")')
+    checks.check("worker: the new R runs code", wait_output("alive again"), page.evaluate(output))
+    checks.check("worker: and draws on the new canvas", pixel(10, 10) == [0, 255, 0, 255], pixel(10, 10))
+
+
 def main():
     threads = "--threads" in sys.argv
     demo_url = sys.argv[sys.argv.index("--demo-url") + 1] if "--demo-url" in sys.argv else None
@@ -171,6 +259,7 @@ def main():
                 bridge(page, base, threads, checks)
                 bridge(page, base, threads, checks, "install")
             demo(page, demo_url or f"{base}/site/index.html", threads, checks)
+            worker(page, demo_url or f"{base}/site/index.html", threads, checks)
         finally:
             browser.close()
             server.shutdown()

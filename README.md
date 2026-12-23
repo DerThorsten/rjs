@@ -48,7 +48,7 @@ web worker: R runs on the page's main thread, so the DOM is there.
 | `R.eval(code)` | evaluates in the global environment, returns the converted value of the last expression; an R error is thrown as an `Error` (name `RError`) with R's message |
 | `await R.evalAsync(code)` | the same as a promise; the code may wait for promises with `js_await` |
 | `R.global.get(name)`, `R.global.set(name, value)` | variables of the global environment (`set` turns arrays and plain objects into vectors and lists) |
-| `await R.install(specs, {channels, log})` | installs conda packages into the running R (see "Packages at run time"); `R.installed`: the packages R has |
+| `await R.install(specs, {channels, log, load})` | installs conda packages into the running R (see "Packages at run time"); `R.installed`: the packages R has |
 | `R.interrupt()` | makes the `js_await` an `evalAsync` is waiting in fail with the R error "interrupted" |
 | `R.isR(value)` | is this an R function / R value held by JavaScript? |
 | `R.refCount()` | number of JavaScript values R holds |
@@ -102,8 +102,18 @@ is the conda prefix. `src/install.js` (the same file in cppjs and luajs) adds wh
 - The packages of the environment R was started from (`conda-meta/` in the archive) are pinned to their
   build, and `emscripten-abi` to the flavor of the runtime: R stays the R that runs, and a threaded
   runtime gets threads-flavor packages. Without the pins the solver replaces R 4.5 by R 4.6.
-- The shared libraries of the new packages are loaded right away, asynchronously. `library(x)` then finds
-  them loaded: a browser's main thread cannot compile a large library synchronously.
+- The shared libraries of the new packages are loaded right away, asynchronously (with the C library's
+  `dlopen`, so threads have them too). `library(x)` then finds them loaded: a browser's main thread cannot
+  compile a large library synchronously. `R.install(specs, {load: false})` leaves this out.
+
+In code started with `evalAsync` this is not needed: `dyn.load` (so `library(x)`) first loads the library
+asynchronously while R waits with JSPI, as `js_await` does (`src/rjs.R` replaces `base::dyn.load` by a
+function that calls the C routine `rjs_preload`, then the original). The libraries a library needs are
+loaded asynchronously with it. In plain `eval`, in a JavaScript callback and without JSPI, `dyn.load` is the
+synchronous one, so there a library has to be loaded already (`R.install` does that) or be small enough
+for the browser. The stack between `evalAsync` and `dyn.load` is R's interpreter only (wasm frames of
+`libR.so`), the same stack `js_await` suspends; `library(stringi)` (a 4.6 MB library that needs nothing
+loaded by `install`) is tested this way in node and chromium, both builds.
 
 It returns the packages it installed (`[{name, version, build, size, seconds}]`) and rejects with the
 solver's message if the specs cannot be solved. In the demo: the field next to the Run button, and the
@@ -143,10 +153,32 @@ false, `js_await` fails with a clear R error and `promise$then(function(value) .
   callbacks and `R.eval` run normally in between (R is entered on top of the suspended stack and left
   before it resumes).
 
+## In a web worker
+
+`createRjs` works in a module worker as it is (both builds; with threads the worker is the thread R runs
+on, and it starts R's threads). The demo does it with `?worker=1` ("R in a worker" in its header):
+`demo/worker.js` loads rjs and answers the page's messages (run, install, a pixel for the tests); the
+page gives it the canvas (`transferControlToOffscreen`), R draws on it with the same code (`js$canvas`;
+the worker also has a `document$getElementById("canvas")` stand-in so that the examples run unchanged).
+`evalAsync`, `js_await`, `fetch`, `requestAnimationFrame` and `R.install` work there. A long R computation
+no longer blocks the page (example "long computation": the page's frame counter in the header goes on),
+and Stop ends the worker, whatever R is doing, and starts a new one (R starts again: about a second).
+
+Input events do not reach a worker: `demo/worker-canvas.js` (about 50 lines, no library) sends plain
+copies of the canvas's pointer, mouse, wheel and key events and its size (`resize`) from the page; the
+worker dispatches them on the OffscreenCanvas, which is an `EventTarget`. So
+`canvas$addEventListener("mousemove", function(event) ...)` is the same code as on the page (the fields
+copied: `offsetX/Y`, `clientX/Y`, `movementX/Y`, `button(s)`, `key`, `code`, modifiers, `deltaX/Y`;
+`preventDefault()` does nothing).
+
+Not there in a worker: the DOM (`js$document` is only the stand-in, no `js$Image`: the example
+"packages: ggplot2" paints its SVG through an `Image` and fails), `window`, and values of R cannot be
+sent to the page (the page gets R's output, not the value of the code).
+
 ## Limits
 
-- R runs on the main thread: a long computation blocks the page. There is no interrupt for running R
-  code (only for one that waits in `js_await`).
+- On the page, R runs on the main thread: a long computation blocks it, and there is no interrupt for
+  running R code (only for one that waits in `js_await`). In a worker neither holds (see above).
 - `Sys.sleep` blocks, `readline()` returns "" (it could wait for the page with JSPI), no graphics device
   for the canvas (`png()` with cairo into the virtual file system should work with the fonts of
   `r-base`, not tested here).

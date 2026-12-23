@@ -97,7 +97,7 @@ cmd = "python tools/pack_env.py .pixi/envs/host-mt env/r-env.mt.tar.gz --small"
 # The static site (what GitHub Pages gets): the demo with dist/ and env/
 [tasks.site]
 description = "Assemble site/ from demo/, dist/ and env/"
-cmd = "rm -rf site && mkdir -p site && cp demo/index.html demo/coi.js package.json site/ && cp -r dist site/dist && cp -r env site/env"
+cmd = "rm -rf site && mkdir -p site && cp demo/index.html demo/*.js package.json site/ && cp -r dist site/dist && cp -r env site/env"
 
 [tasks.serve]
 description = "Serve the demo: http://127.0.0.1:8123/ (with the headers threads need)"

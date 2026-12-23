@@ -154,6 +154,8 @@
       <input id="packages" placeholder="conda packages: r-dplyr r-yaml" title="conda packages to install into the running R (R.install)" />
       <button id="install" disabled>Install</button>
       <span class="space"></span>
+      <span id="frames" style="color: #888; font-size: 12px" title="animation frames of this page in the last second: it stands still while the page's thread is busy"></span>
+      <a id="worker-link" href="?worker=1">R in a worker</a>
       <a id="threads-link" href="?threads=1">threads build</a>
       <a href="https://github.com/DerThorsten/rjs">source</a>
     </header>
@@ -165,11 +167,17 @@
     <script type="module">
       // Where the runtime and R's files are. For a CDN: the URL of the npm
       // package's dist/ folder, and of an archive made by tools/pack_env.py.
+      import { sendCanvasEvents, trackStarted } from "./worker-canvas.js";
+
       const DIST = "./dist/";
       const threads = new URLSearchParams(location.search).has("threads");
+      // ?worker: R runs in a web worker (worker.js) and draws on an
+      // OffscreenCanvas; the page stays responsive whatever R does
+      const inWorker = new URLSearchParams(location.search).has("worker");
       const ENV = threads ? "./env/r-env.mt.tar.gz" : "./env/r-env.tar.gz";
 
       const $ = (id) => document.getElementById(id);
+      window.demo = {}; // for tests and the console
 
       // ---- examples -------------------------------------------------------
       const examples = {
@@ -364,6 +372,28 @@ image$onload <- function(event) {
 image$src <- js$URL$createObjectURL(js_new(js$Blob, I(text), list(type = "image/svg+xml")))
 cat("ggplot2", as.character(packageVersion("ggplot2")), "drew", nchar(text), "characters of SVG\\n")
 `,
+        "long computation": `# Three seconds of work without a pause. With R on the page, the page can do
+# nothing else meanwhile: "page: 0 fps" in the header, no click is handled.
+# With "R in a worker" (the link in the header) R has a thread of its own,
+# the page stays alive and Stop ends R at once.
+canvas <- js$document$getElementById("canvas")
+ctx <- canvas$getContext("2d")
+w <- canvas$width; h <- canvas$height
+
+t0 <- Sys.time()
+total <- 0; rounds <- 0
+while (difftime(Sys.time(), t0, units = "secs") < 3) {
+  total <- total + sum(sqrt(runif(1e5)))
+  rounds <- rounds + 1
+}
+
+ctx$fillStyle <- "#111"
+ctx$fillRect(0, 0, w, h)
+ctx$fillStyle <- "#8be9fd"
+ctx$font <- "20px sans-serif"
+ctx$fillText(paste(rounds, "rounds of 100000 square roots"), 16, 40)
+cat("worked for 3 seconds:", rounds, "rounds\\n")
+`,
       };
       // conda packages an example needs: installed before it runs
       const needs = { "packages: dplyr": "r-dplyr", "packages: ggplot2": "r-ggplot2" };
@@ -399,7 +429,7 @@ cat("ggplot2", as.character(packageVersion("ggplot2")), "drew", nchar(text), "ch
           setCode = (code) => (area.value = code);
         }
         // for tests and the console
-        window.demo = { getCode, setCode, run: onRun, reset };
+        Object.assign(window.demo, { getCode, setCode, run: onRun, reset });
       }
 
       // ---- output -----------------------------------------------------------
@@ -417,24 +447,52 @@ cat("ggplot2", as.character(packageVersion("ggplot2")), "drew", nchar(text), "ch
 
       // ---- what a run started: timers and listeners with an R function ------
       let R = null;
-      let started = [];
-      const track = (owner, name, undo) => {
-        const original = owner[name];
-        owner[name] = function (...args) {
-          const result = original.apply(this, args);
-          if (R && args.some((a) => R.isR(a))) started.push(() => undo(this, result, args));
-          return result;
-        };
-      };
-      track(window, "requestAnimationFrame", (_, id) => cancelAnimationFrame(id));
-      track(window, "setTimeout", (_, id) => clearTimeout(id));
-      track(window, "setInterval", (_, id) => clearInterval(id));
-      track(EventTarget.prototype, "addEventListener", (target, _, args) => target.removeEventListener(...args));
+      const stopStarted = trackStarted(window, (value) => !!R?.isR(value));
 
       function reset() {
         R?.interrupt(); // a run that waits in js_await
-        started.forEach((undo) => undo());
-        started = [];
+        stopStarted();
+      }
+
+      // ---- R in a worker: an object with what the page uses of R -------------
+      // Calls are messages {id, call, args}, see worker.js. The canvas of the
+      // page is given to the worker, its input events are sent after it.
+      let worker = null;
+      async function createWorkerR(options) {
+        const mine = (worker = new Worker("./worker.js", { type: "module" }));
+        const waiting = new Map();
+        let last = 0;
+        const call = (name, args, transfer = []) =>
+          new Promise((resolve, reject) => {
+            waiting.set(++last, { resolve, reject });
+            mine.postMessage({ id: last, call: name, args }, transfer);
+          });
+        worker.onmessage = ({ data }) => {
+          if (data.print) return print(...data.print);
+          const { resolve, reject } = waiting.get(data.id);
+          waiting.delete(data.id);
+          if (data.error !== undefined) reject(new Error(data.error));
+          else resolve(data.result);
+        };
+        worker.onerror = (event) => print("worker: " + event.message, "error");
+        const offscreen = $("canvas").transferControlToOffscreen();
+        sendCanvasEvents($("canvas"), (fields) => call("event", fields));
+        const url = (path) => new URL(path, location.href).href;
+        const info = await call("start", { rjs: url(DIST + "rjs.js"), env: url(options.env), threads, canvas: offscreen }, [offscreen]);
+        const installed = { length: info.installed };
+        return {
+          ...info,
+          installed,
+          evalAsync: (code) => call("run", { code }),
+          install: async (specs) => {
+            const result = await call("install", { specs });
+            installed.length = result.installed;
+            return { length: result.added };
+          },
+          pixel: (x, y) => call("pixel", { x, y }),
+          interrupt() {},
+          isR: () => false,
+        };
       }
 
       // ---- conda packages: R.install (mambajs) ---------------------------------
@@ -483,15 +541,63 @@ cat("ggplot2", as.character(packageVersion("ggplot2")), "drew", nchar(text), "ch
       $("run").addEventListener("click", () => runCode());
       $("install").addEventListener("click", installPackages);
       $("packages").addEventListener("keydown", (event) => event.key === "Enter" && installPackages());
-      $("stop").addEventListener("click", () => {
-        reset();
-        const ctx = $("canvas").getContext("2d");
-        ctx.clearRect(0, 0, $("canvas").width, $("canvas").height);
+      $("stop").addEventListener("click", async () => {
         $("output").textContent = "";
+        if (!inWorker) {
+          reset();
+          const ctx = $("canvas").getContext("2d");
+          ctx.clearRect(0, 0, $("canvas").width, $("canvas").height);
+          return;
+        }
+        // The worker is ended, whatever R is doing, and a new one is started.
+        // The canvas went to the old worker: a new one takes its place.
+        worker.terminate();
+        const fresh = $("canvas").cloneNode();
+        $("canvas").replaceWith(fresh);
+        await boot();
       });
-      if (threads) {
-        $("threads-link").textContent = "no-threads build";
-        $("threads-link").href = "?";
+      const link = (id, name, on) => {
+        const query = new URLSearchParams(location.search);
+        on ? query.delete(name) : query.set(name, "1");
+        $(id).href = "?" + query;
+      };
+      link("threads-link", "threads", threads);
+      link("worker-link", "worker", inWorker);
+      if (threads) $("threads-link").textContent = "no-threads build";
+      if (inWorker) $("worker-link").textContent = "R on the page";
+
+      // animation frames of the page per second: 0 while its thread is busy
+      let frames = 0;
+      const frame = () => (frames++, requestAnimationFrame(frame));
+      frame();
+      setInterval(() => {
+        $("frames").textContent = `page: ${frames} fps`;
+        frames = 0;
+      }, 1000);
+
+      // starts R: on the page, or in a worker
+      async function boot() {
+        R = null;
+        $("run").disabled = $("stop").disabled = $("install").disabled = true;
+        status("loading R ...");
+        const t0 = performance.now();
+        const options = { env: ENV, threads, stdout: (line) => print(line), stderr: (line) => (print(line, "stderr"), console.warn(line)) };
+        let started;
+        try {
+          started = inWorker ? await createWorkerR(options) : await (await import(DIST + "rjs.js")).createRjs(options);
+        } catch (error) {
+          status("R did not start: " + error.message, true);
+          throw error;
+        }
+        R = started;
+        const seconds = ((performance.now() - t0) / 1000).toFixed(1);
+        const version = R.version ?? R.eval("paste(R.version$major, R.version$minor, sep = '.')");
+        ready = `ready · R ${version} · started in ${seconds} s · threads: ${threads ? "yes" : "no"} · await (JSPI): ${R.jspi ? "yes" : "no"}${inWorker ? " · in a worker" : ""}`;
+        status(ready);
+        $("output").textContent = "";
+        $("run").disabled = $("stop").disabled = $("install").disabled = false;
+        window.demo.R = R;
+        window.demo.pixel = R.pixel ?? (async (x, y) => Array.from($("canvas").getContext("2d").getImageData(x, y, 1, 1).data));
       }
 
       async function start() {
@@ -505,28 +611,7 @@ cat("ggplot2", as.character(packageVersion("ggplot2")), "drew", nchar(text), "ch
           location.reload();
           return;
         }
-        const t0 = performance.now();
-        const editor = createEditor(runCode).then(() => setCode(examples["static drawing"]));
-        try {
-          const { createRjs } = await import(DIST + "rjs.js");
-          R = await createRjs({
-            env: ENV,
-            threads,
-            stdout: (line) => print(line),
-            stderr: (line) => (print(line, "stderr"), console.warn(line)),
-          });
-        } catch (error) {
-          status("R did not start: " + error.message, true);
-          throw error;
-        }
-        await editor;
-        const seconds = ((performance.now() - t0) / 1000).toFixed(1);
-        const version = R.eval("paste(R.version$major, R.version$minor, sep = '.')");
-        ready = `ready · R ${version} · started in ${seconds} s · threads: ${threads ? "yes" : "no"} · await (JSPI): ${R.jspi ? "yes" : "no"}`;
-        status(ready);
-        $("output").textContent = "";
-        $("run").disabled = $("stop").disabled = $("install").disabled = false;
-        window.demo.R = R;
+        await Promise.all([createEditor(runCode).then(() => setCode(examples["static drawing"])), boot()]);
         window.demo.ready = true;
         runCode();
       }
