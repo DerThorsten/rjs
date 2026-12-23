@@ -31,8 +31,9 @@ class Checks:
             print(f"{'ok  ' if ok else 'FAIL'} [{self.label}] {name}{'' if ok else ': ' + str(detail)}", flush=True)
 
 
-def bridge(page, base, threads, checks):
-    page.goto(f"{base}/tests/page.html{'?threads' if threads else ''}")
+def bridge(page, base, threads, checks, query="bridge"):
+    """tests/cases.js, or with query="install" tests/install.js (R.install: downloads from the channel)"""
+    page.goto(f"{base}/tests/page.html?{query}{'&threads' if threads else ''}")
     page.wait_for_function("window.results", timeout=TIMEOUT)
     results = page.evaluate("window.results")
     if "fatal" in results:
@@ -52,9 +53,9 @@ def demo(page, url, threads, checks):
         page.evaluate("code => window.demo.setCode(code)", code)
         page.click("#run")
 
-    def wait_output(text):
+    def wait_output(text, timeout=20_000):
         try:
-            page.wait_for_function(f"{output}.includes({text!r})", timeout=20_000)
+            page.wait_for_function(f"{output}.includes({text!r})", timeout=timeout)
             return True
         except Exception:
             return False
@@ -120,6 +121,26 @@ def demo(page, url, threads, checks):
     page.select_option("#examples", "density")
     checks.check("density: prints a summary", wait_output("Median"), page.evaluate(output))
 
+    # conda packages installed in the page (R.install, mambajs), then used
+    page.select_option("#examples", "packages: dplyr")
+    checks.check("packages: dplyr is installed and used", wait_output("A tibble: 3", TIMEOUT), page.evaluate(output))
+    log = page.evaluate(output)
+    checks.check("packages: the log of the install is shown", "r-dplyr 1." in log and "shared libraries loaded" in log, log)
+    print("     " + "\n     ".join(line for line in log.splitlines() if line.startswith(("solved", "done"))))
+    checks.check("packages: status line", "conda packages" in page.inner_text("#status"), page.inner_text("#status"))
+    page.select_option("#examples", "packages: ggplot2")
+    checks.check("packages: ggplot2 is installed and draws", wait_output("characters of SVG", TIMEOUT), page.evaluate(output))
+    print("     " + "\n     ".join(line for line in page.evaluate(output).splitlines() if line.startswith(("solved", "done"))))
+    corner = "Array.from(document.getElementById('canvas').getContext('2d').getImageData(1, 1, 1, 1).data)"
+    try:
+        page.wait_for_function(f"{corner}.join() === '255,255,255,255'", timeout=20_000)
+    except Exception:
+        pass
+    checks.check("packages: the plot is on the canvas", page.evaluate(corner) == [255, 255, 255, 255], page.evaluate(corner))
+    page.fill("#packages", "r-this-package-does-not-exist")
+    page.click("#install")
+    checks.check("packages: an unknown package is an error", wait_output("Error:", 60_000), page.evaluate(output))
+
     # async
     if page.evaluate("window.demo.R.jspi"):
         page.select_option("#examples", "async: await")
@@ -148,6 +169,7 @@ def main():
         try:
             if not demo_url and not plain:
                 bridge(page, base, threads, checks)
+                bridge(page, base, threads, checks, "install")
             demo(page, demo_url or f"{base}/site/index.html", threads, checks)
         finally:
             browser.close()

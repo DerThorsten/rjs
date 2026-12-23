@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Runs tests/cases.js in the page; test_browser.py reads window.results. ?threads: the threaded runtime. -->
+<!-- Runs tests/cases.js in the page; test_browser.py reads window.results. ?threads: the threaded runtime. ?install: tests/install.js instead. -->
 <meta charset="utf-8" />
 <title>rjs tests</title>
 <pre id="log"></pre>
@@ -12,7 +12,8 @@
   const out = (line) => (lines.push(line), console.log(line));
   try {
     const R = await createRjs({ env: threads ? "../env/r-env.mt.tar.gz" : "../env/r-env.tar.gz", threads, stdout: out, stderr: out });
-    const results = await runCases(R, { lines, url: new URL("./data.json", location.href).href });
+    const install = new URLSearchParams(location.search).has("install");
+    const results = install ? await (await import("./install.js")).runInstall(R, out) : await runCases(R, { lines, url: new URL("./data.json", location.href).href });
     document.getElementById("log").textContent = results.map((r) => `${r.ok ? "ok  " : "FAIL"} ${r.name} ${r.note ?? ""}${r.error ?? ""}`).join("\n");
     window.results = { results, jspi: R.jspi };
   } catch (error) {

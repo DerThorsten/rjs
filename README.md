@@ -48,6 +48,7 @@ web worker: R runs on the page's main thread, so the DOM is there.
 | `R.eval(code)` | evaluates in the global environment, returns the converted value of the last expression; an R error is thrown as an `Error` (name `RError`) with R's message |
 | `await R.evalAsync(code)` | the same as a promise; the code may wait for promises with `js_await` |
 | `R.global.get(name)`, `R.global.set(name, value)` | variables of the global environment (`set` turns arrays and plain objects into vectors and lists) |
+| `await R.install(specs, {channels, log})` | installs conda packages into the running R (see "Packages at run time"); `R.installed`: the packages R has |
 | `R.interrupt()` | makes the `js_await` an `evalAsync` is waiting in fail with the R error "interrupted" |
 | `R.isR(value)` | is this an R function / R value held by JavaScript? |
 | `R.refCount()` | number of JavaScript values R holds |
@@ -84,6 +85,34 @@ Conversion:
 Errors cross both ways: a JavaScript exception in something R called is an R error (`tryCatch` catches
 it, the message is `String(exception)`); an R error in something JavaScript called is a JavaScript
 exception with R's message.
+
+## Packages at run time
+
+```js
+await R.install(["r-dplyr", "r-ggplot2"], { log: console.log });
+R.eval("library(dplyr); nrow(filter(mtcars, cyl == 4))"); // 11
+```
+
+`R.install` gives the work to [mambajs](https://github.com/emscripten-forge/mambajs) (0.26.0, bundled into
+`dist/mambajs.js` + `dist/unpack.wasm` by `pixi run mambajs` and loaded on the first call): it solves the
+specs against the channels (default: `emscripten-forge/7x-experimental` and `conda-forge`, the latter for
+packages without compiled code), downloads the packages and unpacks them into the file system, whose root
+is the conda prefix. `src/install.js` (the same file in cppjs and luajs) adds what mambajs does not do:
+
+- The packages of the environment R was started from (`conda-meta/` in the archive) are pinned to their
+  build, and `emscripten-abi` to the flavor of the runtime: R stays the R that runs, and a threaded
+  runtime gets threads-flavor packages. Without the pins the solver replaces R 4.5 by R 4.6.
+- The shared libraries of the new packages are loaded right away, asynchronously. `library(x)` then finds
+  them loaded: a browser's main thread cannot compile a large library synchronously.
+
+It returns the packages it installed (`[{name, version, build, size, seconds}]`) and rejects with the
+solver's message if the specs cannot be solved. In the demo: the field next to the Run button, and the
+examples "packages: dplyr" and "packages: ggplot2" (19 packages, 20.5 MB of downloads, about 2 s on a fast
+connection; the plot is drawn by R's svg device and painted on the canvas).
+
+Limits: nothing is removed or updated; a package whose library is already loaded cannot be replaced.
+Help pages and other files R does not need at run time are unpacked too. With the threaded runtime the
+install and `library()` are tested; code of an installed package that runs on another thread is not.
 
 ## Threads
 
@@ -124,16 +153,13 @@ false, `js_await` fails with a clear R error and `promise$then(function(value) .
 - A JavaScript function made from an R function keeps that R function alive until the browser collects
   the JavaScript function.
 - wasm32 only. The `emscripten-wasm64` build is untested: pointers cross the bridge as numbers.
-- R packages are not installed at run time yet: they must be in the environment that is packed. With
-  [mambajs](https://github.com/emscripten-forge/mambajs) the page could solve and download `r-base` and
-  `r-*` packages itself; the loader only needs a `Map` of path to bytes (see `readEnv` in `src/rjs.js`).
 
 ## Build and test
 
 Needs [pixi](https://pixi.sh).
 
 ```bash
-pixi run build        # dist/rjs-runtime.js + .wasm, dist/rjs.js
+pixi run build        # dist/rjs-runtime.js + .wasm, dist/rjs.js, dist/mambajs.js
 pixi run build-mt     # dist/rjs-runtime.mt.js + .wasm
 pixi run test         # both builds, node test, browser tests (headless chromium)
 pixi run serve        # the demo: http://127.0.0.1:8123/
@@ -142,7 +168,8 @@ pixi run recipe       # the draft conda recipe (recipe/), built with rattler-bui
 ```
 
 The tests: `tests/cases.js` (the bridge: values, calls, callbacks, errors both ways, references, async,
-threads) runs in node and in a page, with both builds; `tests/test_browser.py` also drives the demo page
+threads) and `tests/install.js` (`R.install`: it downloads from the channel) run in node and in a page,
+with both builds; `tests/test_browser.py` also drives the demo page
 (types code, clicks Run and Stop, moves the mouse, reads the canvas back), once more on a server without
 the isolation headers. `.github/workflows/pages.yaml` runs all of it and publishes the demo.
 

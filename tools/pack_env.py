@@ -5,8 +5,12 @@
 The paths in the archive are those of the environment (lib/R/...); the loader
 (src/rjs.js, the option `env`) puts them into the virtual file system.
 --small: without help pages, demos, translations and fonts.
+conda-meta/<package>.json is packed with name, version and build only: what
+`R.install` needs to know of the packages that are there.
 """
 
+import io
+import json
 import re
 import sys
 import tarfile
@@ -28,6 +32,13 @@ def main():
                 continue
             tar.add(path, arcname=name)
             count += 1
+        # which packages these are (for `install`): name, version and build only
+        for path in sorted(prefix.glob("conda-meta/*.json")):
+            meta = json.loads(path.read_text())
+            data = json.dumps({key: meta[key] for key in ("name", "version", "build")}).encode()
+            info = tarfile.TarInfo(f"conda-meta/{path.name}")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
     print(f"{out}: {count} files, {out.stat().st_size / 1e6:.1f} MB")
 
 

@@ -21,6 +21,7 @@ platforms = ["osx-arm64", "linux-64"]
 
 [feature.tools.dependencies]
 nodejs = "*"
+esbuild = "*"
 python = "3.13.*"
 playwright = "*"
 playwright-python = "*"
@@ -67,13 +68,19 @@ cmd = "pixi install -q -e host-mt --platform emscripten-wasm32"
 
 [tasks.build]
 description = "Build the runtime without threads: dist/rjs-runtime.js + .wasm, dist/rjs.js"
-depends-on = ["envs"]
+depends-on = ["envs", "mambajs"]
 cmd = "PREFIX=$PIXI_PROJECT_ROOT/.pixi/envs/host bash build.sh"
 
 [tasks.build-mt]
 description = "Build the runtime with threads: dist/rjs-runtime.mt.js + .wasm"
 depends-on = ["envs-mt"]
 cmd = "pixi run -q -e mt bash -c 'PREFIX=$PIXI_PROJECT_ROOT/.pixi/envs/host-mt bash build.sh'"
+
+# What `R.install` loads when it is first called: mambajs from npm in one
+# file, with the wasm of its archive reader next to it.
+[tasks.mambajs]
+description = "Bundle mambajs: dist/mambajs.js + dist/unpack.wasm"
+cmd = '''npm install --no-save --no-package-lock --no-audit --no-fund @emscripten-forge/mambajs@0.26.0 @emscripten-forge/untarjs@6.0.0 && esbuild src/mambajs.js --bundle --format=esm --loader:.wasm=file --asset-names=[name] --external:fs --external:path --external:crypto '--define:__dirname=""' --log-level=warning --outfile=dist/mambajs.js'''
 
 # What the page loads of R: one archive per flavor, without help pages,
 # translations and fonts.
@@ -101,12 +108,12 @@ cmd = "python tests/serve.py 8123 site"
 cmd = "playwright install chromium"
 
 [tasks.test-node]
-description = "The bridge tests in node"
-cmd = "node tests/test_node.mjs"
+description = "The bridge tests in node, then R.install (downloads packages from the channel)"
+cmd = "node tests/test_node.mjs && node tests/test_node.mjs --install"
 
 [tasks.test-node-mt]
-description = "The bridge tests in node, threaded runtime"
-cmd = "node tests/test_node.mjs --threads"
+description = "The same with the threaded runtime"
+cmd = "node tests/test_node.mjs --threads && node tests/test_node.mjs --threads --install"
 
 [tasks.test-browser]
 description = "The bridge tests and the demo in headless chromium"

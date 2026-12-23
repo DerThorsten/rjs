@@ -8,10 +8,13 @@
 // (libR.so, the base packages, further R packages) is not: it comes from a
 // conda environment with `r-base`, given as `env`.
 
+import { createInstall } from "./install.js";
+
 const isNode = typeof process === "object" && !!process.versions?.node && typeof document === "undefined";
 
-// which files of a conda environment R needs
-const wanted = (path) => /^lib\/R\/(etc|lib|library|modules|share)\//.test(path) || /^lib\/[^/]+\.so$/.test(path) || path.startsWith("fonts/");
+// which files of a conda environment R needs (conda-meta: which packages it has, for `install`)
+const wanted = (path) =>
+  /^lib\/R\/(etc|lib|library|modules|share)\//.test(path) || /^lib\/[^/]+\.so$/.test(path) || path.startsWith("fonts/") || /^conda-meta\/[^/]+\.json$/.test(path);
 
 const text = new TextDecoder();
 const field = (block, start, length) => text.decode(block.subarray(start, start + length)).replace(/\0.*$/, "");
@@ -51,6 +54,7 @@ function readDir(fs, root) {
     }
   };
   walk("lib");
+  walk("conda-meta");
   return files;
 }
 
@@ -125,8 +129,14 @@ export async function createRjs({ env, threads = false, pthreadPoolSize, stdout,
   const module = await runtime.default({ locateFile, instantiateWasm, pthreadPoolSize, print: stdout, printErr: stderr });
   Object.values(libUrls).forEach((url) => URL.revokeObjectURL(url));
 
+  const installed = []; // the conda packages of the environment
   for (const [path, data] of files) {
     if (loaded.has(path)) continue;
+    if (path.startsWith("conda-meta/")) {
+      const { name, version, build } = JSON.parse(text.decode(data));
+      installed.push({ name, version, build });
+      continue;
+    }
     module.FS.mkdirTree("/" + path.slice(0, path.lastIndexOf("/")));
     module.FS.writeFile("/" + path, data);
   }
@@ -178,6 +188,13 @@ export async function createRjs({ env, threads = false, pthreadPoolSize, stdout,
     global: { get, set: (name, value) => void set(name, value) },
     /** makes the js_await that an evalAsync is waiting in (or its next one) fail with the R error "interrupted" */
     interrupt: () => interrupt(),
+    /**
+     * installs conda packages (`["r-dplyr"]`) with what they need into the running R: `library(dplyr)` works
+     * after it. Options: `channels`, `log` (a function that gets lines of progress). See install.js.
+     */
+    install: createInstall({ module, threads, installed, mambajs: new URL("./mambajs.js", import.meta.url).href }),
+    /** the conda packages R has: those of the environment and the installed ones */
+    installed,
     /** true for an R function or R value that JavaScript holds */
     isR: (value) => (typeof value === "function" || typeof value === "object") && value !== null && value[rjs.RPTR] !== undefined,
     /** JavaScript values that R holds at the moment */

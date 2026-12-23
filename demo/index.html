@@ -49,7 +49,8 @@
         flex: 1;
       }
       button,
-      select {
+      select,
+      input {
         font: inherit;
         color: var(--text);
         background: #3a3d41;
@@ -57,6 +58,10 @@
         border-radius: 3px;
         padding: 4px 12px;
         cursor: pointer;
+      }
+      input {
+        cursor: text;
+        width: 240px;
       }
       button#run {
         background: var(--accent);
@@ -146,6 +151,8 @@
       <select id="examples" title="examples"></select>
       <button id="run" disabled title="Ctrl/Cmd+Enter">Run</button>
       <button id="stop" disabled>Stop / Reset</button>
+      <input id="packages" placeholder="conda packages: r-dplyr r-yaml" title="conda packages to install into the running R (R.install)" />
+      <button id="install" disabled>Install</button>
       <span class="space"></span>
       <a id="threads-link" href="?threads=1">threads build</a>
       <a href="https://github.com/DerThorsten/rjs">source</a>
@@ -303,7 +310,63 @@ for (i in 1:600) {
 }
 cat("done\\n")
 `,
+        "packages: dplyr": `# The packages in the field above are conda packages of the channel
+# emscripten-forge/7x-experimental (and conda-forge). R.install() (mambajs)
+# solves, downloads and unpacks them in this page, into the running R.
+library(dplyr)
+
+by_cyl <- mtcars |>
+  group_by(cyl) |>
+  summarise(cars = n(), mpg = mean(mpg), hp = mean(hp)) |>
+  arrange(desc(mpg))
+print(by_cyl)
+
+canvas <- js$document$getElementById("canvas")
+ctx <- canvas$getContext("2d")
+w <- canvas$width; h <- canvas$height
+ctx$fillStyle <- "#111"; ctx$fillRect(0, 0, w, h)
+ctx$font <- "16px sans-serif"
+bar <- w / nrow(by_cyl)
+for (i in seq_len(nrow(by_cyl))) {
+  height <- by_cyl$mpg[i] / max(by_cyl$mpg) * (h - 80)
+  ctx$fillStyle <- hcl.colors(nrow(by_cyl), "Viridis")[i]
+  ctx$fillRect((i - 1) * bar + 20, h - 30 - height, bar - 40, height)
+  ctx$fillStyle <- "#eee"
+  ctx$fillText(sprintf("%d cylinders: %.1f mpg", by_cyl$cyl[i], by_cyl$mpg[i]), (i - 1) * bar + 8, h - 10)
+}
+ctx$fillText(paste("dplyr", packageVersion("dplyr"), "from the conda channel"), 16, 28)
+`,
+        "packages: ggplot2": `# ggplot2 (a conda package, installed in this page) draws into R's svg
+# device, a file in the virtual file system; the browser paints that file
+# on the canvas.
+library(ggplot2)
+
+p <- ggplot(mtcars, aes(wt, mpg, colour = factor(cyl))) +
+  geom_point(size = 3) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
+  labs(title = "ggplot2, installed in the page", x = "weight", y = "miles per gallon", colour = "cylinders") +
+  theme_minimal()
+
+file <- tempfile(fileext = ".svg")
+svg(file, width = 6.4, height = 4.8)
+print(p)
+invisible(dev.off())
+text <- paste(readLines(file), collapse = "\\n")
+
+canvas <- js$document$getElementById("canvas")
+ctx <- canvas$getContext("2d")
+image <- js_new(js$Image)
+image$onload <- function(event) {
+  ctx$fillStyle <- "#fff"
+  ctx$fillRect(0, 0, canvas$width, canvas$height)
+  ctx$drawImage(image, 0, 0, canvas$width, canvas$height)
+}
+image$src <- js$URL$createObjectURL(js_new(js$Blob, I(text), list(type = "image/svg+xml")))
+cat("ggplot2", as.character(packageVersion("ggplot2")), "drew", nchar(text), "characters of SVG\\n")
+`,
       };
+      // conda packages an example needs: installed before it runs
+      const needs = { "packages: dplyr": "r-dplyr", "packages: ggplot2": "r-ggplot2" };
 
       // ---- editor: CodeMirror 6 from a CDN, a textarea if that fails -------
       let getCode, setCode;
@@ -374,11 +437,32 @@ cat("done\\n")
         started = [];
       }
 
+      // ---- conda packages: R.install (mambajs) ---------------------------------
+      let ready = "";
+      async function installPackages() {
+        const specs = $("packages").value.split(/[\s,]+/).filter(Boolean);
+        if (!R || !specs.length) return true;
+        $("output").textContent = "";
+        $("install").disabled = $("run").disabled = true;
+        status(`installing ${specs.join(", ")} ...`);
+        try {
+          const added = await R.install(specs, { log: (line) => print(line, "stderr") });
+          status(`${ready} · ${R.installed.length} conda packages (${added.length} new)`);
+          return true;
+        } catch (error) {
+          print("Error: " + error.message, "error");
+          status("the packages were not installed", true);
+          return false;
+        } finally {
+          $("install").disabled = $("run").disabled = false;
+        }
+      }
+
       let run = 0;
-      async function runCode() {
+      async function runCode(keepOutput = false) {
         if (!R) return;
         reset();
-        $("output").textContent = "";
+        if (keepOutput !== true) $("output").textContent = "";
         const id = ++run;
         try {
           await R.evalAsync(getCode());
@@ -390,11 +474,15 @@ cat("done\\n")
 
       // ---- start --------------------------------------------------------------
       for (const name of Object.keys(examples)) $("examples").add(new Option(name));
-      $("examples").addEventListener("change", () => {
-        setCode(examples[$("examples").value]);
-        runCode();
+      $("examples").addEventListener("change", async () => {
+        const name = $("examples").value;
+        setCode(examples[name]);
+        $("packages").value = needs[name] ?? "";
+        if (await installPackages()) runCode(!!needs[name]);
       });
-      $("run").addEventListener("click", runCode);
+      $("run").addEventListener("click", () => runCode());
+      $("install").addEventListener("click", installPackages);
+      $("packages").addEventListener("keydown", (event) => event.key === "Enter" && installPackages());
       $("stop").addEventListener("click", () => {
         reset();
         const ctx = $("canvas").getContext("2d");
@@ -434,9 +522,10 @@ cat("done\\n")
         await editor;
         const seconds = ((performance.now() - t0) / 1000).toFixed(1);
         const version = R.eval("paste(R.version$major, R.version$minor, sep = '.')");
-        status(`ready · R ${version} · started in ${seconds} s · threads: ${threads ? "yes" : "no"} · await (JSPI): ${R.jspi ? "yes" : "no"}`);
+        ready = `ready · R ${version} · started in ${seconds} s · threads: ${threads ? "yes" : "no"} · await (JSPI): ${R.jspi ? "yes" : "no"}`;
+        status(ready);
         $("output").textContent = "";
-        $("run").disabled = $("stop").disabled = false;
+        $("run").disabled = $("stop").disabled = $("install").disabled = false;
         window.demo.R = R;
         window.demo.ready = true;
         runCode();
