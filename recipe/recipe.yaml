@@ -54,8 +54,10 @@ tests:
 
 about:
   homepage: https://github.com/DerThorsten/rjs
-  license: MIT
-  license_file: LICENSE
+  license: GPL-2.0-or-later
+  license_file:
+  - LICENSE
+  - COPYRIGHT
   summary: R as a main module with an R <-> JavaScript bridge, for web pages (what pyjs is for Python)
 
 extra:

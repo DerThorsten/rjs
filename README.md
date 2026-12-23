@@ -175,8 +175,7 @@ the isolation headers. `.github/workflows/pages.yaml` runs all of it and publish
 
 ## License
 
-MIT (`LICENSE`) for the source of rjs. R itself is GPL (2 or 3), and the built runtime links R's headers
-and `libR.so`: a built runtime together with R is distributed under R's terms.
+GPL-2.0-or-later, as R itself (GPL-2 | GPL-3): `COPYRIGHT`, with the text of version 2 in `LICENSE`.
 
 Two packagings, as pyjs has them, both not published yet: the npm package (`package.json`: the loader and
 both runtimes in `dist/`, 1.4 MB packed) and the conda package (`recipe/`: `lib_js/rjs/` in the

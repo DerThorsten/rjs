@@ -16,8 +16,9 @@
     "dist/rjs-runtime.js",
     "dist/rjs-runtime.wasm",
     "dist/rjs-runtime.mt.js",
-    "dist/rjs-runtime.mt.wasm"
+    "dist/rjs-runtime.mt.wasm",
+    "COPYRIGHT"
   ],
-  "license": "MIT",
+  "license": "GPL-2.0-or-later",
   "repository": "github:DerThorsten/rjs"
 }
