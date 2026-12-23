@@ -195,6 +195,23 @@ environments:
       - conda: https://prefix.dev/emscripten-forge/7x-experimental/noarch/emscripten-mt_emscripten-wasm32-7.0.5-h0cad285_3.conda
       - conda: https://prefix.dev/emscripten-forge/7x-experimental/osx-arm64/emscripten-core-7.0.5-h60d57d3_14.conda
       - conda: https://prefix.dev/emscripten-forge/7x-experimental/osx-arm64/emscripten_emscripten-wasm32-7.0.5-hf24442b_3.conda
+  recipe:
+    channels:
+    - url: https://prefix.dev/emscripten-forge/7x-experimental/
+    - url: https://conda.anaconda.org/conda-forge/
+    packages:
+      linux-64:
+      - conda: https://prefix.dev/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/libgcc-16.2.0-ha9f2e26_10.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/libgomp-16.2.0-he0feb66_10.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/libstdcxx-16.2.0-h934c35e_10.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/openssl-3.6.5-h781a0a9_0.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/patchelf-0.19.3-hee9eb32_0.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/rattler-build-0.82.0-hf01adef_0.conda
+      - conda: https://prefix.dev/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
+      osx-arm64:
+      - conda: https://prefix.dev/conda-forge/osx-arm64/libcxx-23.1.7-hc645fd0_0.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/rattler-build-0.82.0-hab7db58_0.conda
 packages:
 - conda: https://prefix.dev/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda
   build_number: 20
@@ -579,6 +596,18 @@ packages:
     - openssl >=3.6.5,<4.0a0
   size: 3195299
   timestamp: 1791098052301
+- conda: https://prefix.dev/conda-forge/linux-64/patchelf-0.19.3-hee9eb32_0.conda
+  sha256: 7da285de77a135989c68f0ecc12ea90532ae93235604f0a8852c64eec018c649
+  md5: f5aebd2e337f70a4c5165b3318717011
+  depends:
+  - libstdcxx >=15
+  - libgcc >=15
+  - __glibc >=2.17,<3.0.a0
+  license: GPL-3.0-or-later
+  license_family: GPL
+  run_exports: {}
+  size: 153872
+  timestamp: 1793409194884
 - conda: https://prefix.dev/conda-forge/linux-64/playwright-1.66.1-hd412ae8_0.conda
   sha256: b2cbb617234fec53256fba27809324b400b37d7492e34207768c09fa2e90f087
   md5: 2b9b57be749521061f6b479c5a0ce643
@@ -622,6 +651,22 @@ packages:
   size: 24434391
   timestamp: 1795753312627
   python_site_packages_path: lib/python3.13/site-packages
+- conda: https://prefix.dev/conda-forge/linux-64/rattler-build-0.82.0-hf01adef_0.conda
+  sha256: 0c39a93cae5fc0bdf9d4ab4194bed00bf56f2785dc9c3ae4fdd07affd9224953
+  md5: 4937596611170ec0c1aed19f9e406534
+  depends:
+  - patchelf
+  - libgcc >=15
+  - libstdcxx >=15
+  - __glibc >=2.17,<3.0.a0
+  - openssl >=3.5.10,<4.0a0
+  constrains:
+  - __glibc >=2.17
+  license: BSD-3-Clause
+  license_family: BSD
+  run_exports: {}
+  size: 23977034
+  timestamp: 1797885246417
 - conda: https://prefix.dev/conda-forge/linux-64/readline-8.3-h45f7bd0_2.conda
   sha256: ccbf9d768e84148486f7145aafb4c2ded28c8ce507530b48df17a52a9167a9fb
   md5: 2a6fecc9661378a6a5d79e8df9e2ed19
@@ -1054,6 +1099,19 @@ packages:
   size: 11999559
   timestamp: 1795752472028
   python_site_packages_path: lib/python3.13/site-packages
+- conda: https://prefix.dev/conda-forge/osx-arm64/rattler-build-0.82.0-hab7db58_0.conda
+  sha256: dc4cbba05f63a0fb52606ba8a4a2ca235202e5701f732a6d376e3fa6362ada10
+  md5: 4a0d07297014547195fab2e01d6d2d98
+  depends:
+  - libcxx >=22
+  - __osx >=11.0
+  constrains:
+  - __osx >=11.0
+  license: BSD-3-Clause
+  license_family: BSD
+  run_exports: {}
+  size: 21577368
+  timestamp: 1797885259944
 - conda: https://prefix.dev/conda-forge/osx-arm64/readline-8.3-hf868849_2.conda
   sha256: a27eb4b71e187e72b493fb9cae4276566bbaf5a3c243a01bf51019294c010e88
   md5: 1f02f73042b64671d7181e32912c283d

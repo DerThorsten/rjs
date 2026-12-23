@@ -46,7 +46,12 @@ dependencies = { emscripten-abi = { version = "*", build = "*nothreads*" } }
 platforms = ["emscripten-wasm32"]
 dependencies = { emscripten-abi = { version = "*", build = "*pthreads*" } }
 
+[feature.recipe]
+platforms = ["osx-arm64", "linux-64"]
+dependencies = { rattler-build = "*" }
+
 [environments]
+recipe = { features = ["recipe"], no-default-feature = true }
 default = ["tools", "compiler"]
 mt = { features = ["tools", "compiler-mt"], no-default-feature = true }
 host = { features = ["r", "nothreads"], no-default-feature = true }
@@ -116,6 +121,12 @@ cmd = "python tests/test_browser.py --threads"
 [tasks.test]
 description = "Build both runtimes, run all tests"
 depends-on = ["build", "build-mt", "pack", "pack-mt", "test-node", "test-node-mt", "test-browser", "test-browser-mt"]
+
+# Nothing is uploaded. All variants (2 R versions x 2 flavors) unless a
+# variant is given: pixi run recipe --variant r_base=4.5.3 --variant c_compiler=emscripten
+[tasks.recipe]
+description = "Build the draft conda recipe with rattler-build into output/"
+cmd = "pixi run -q -e recipe rattler-build build --recipe recipe --variant-config recipe/variant.yaml --target-platform emscripten-wasm32 -c https://prefix.dev/emscripten-forge/7x-experimental -c conda-forge --output-dir output"
 
 [tasks.npm-pack]
 description = "List what the npm package would hold (nothing is published)"
