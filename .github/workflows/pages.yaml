@@ -1,0 +1,55 @@
+# Builds the runtime, runs the tests and publishes the demo to GitHub Pages
+# (https://derthorsten.github.io/rjs/). R's files are not in the repository:
+# pixi installs r-base from the conda channel and `pixi run pack` packs them.
+name: pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: prefix-dev/setup-pixi@v0.8.1
+        with:
+          pixi-version: latest
+          cache: true
+      - name: Build both runtimes, pack R's files
+        run: pixi run build && pixi run build-mt && pixi run pack && pixi run pack-mt
+      - name: Test in node
+        run: pixi run test-node
+      - name: Test in chromium
+        run: |
+          pixi run playwright install --with-deps chromium
+          pixi run test-browser
+          pixi run test-browser-mt
+      - name: npm package contents
+        run: pixi run npm-pack
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

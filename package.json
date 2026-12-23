@@ -1,0 +1,20 @@
+{
+  "name": "@derthorsten/rjs",
+  "version": "0.1.0",
+  "description": "R in the browser with an R <-> JavaScript bridge (the runtime; R itself comes from conda packages)",
+  "type": "module",
+  "main": "./dist/rjs.js",
+  "exports": {
+    ".": "./dist/rjs.js",
+    "./dist/*": "./dist/*"
+  },
+  "files": [
+    "dist/rjs.js",
+    "dist/rjs-runtime.js",
+    "dist/rjs-runtime.wasm",
+    "dist/rjs-runtime.mt.js",
+    "dist/rjs-runtime.mt.wasm"
+  ],
+  "license": "GPL-3.0-or-later",
+  "repository": "github:DerThorsten/rjs"
+}

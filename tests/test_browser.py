@@ -1,0 +1,156 @@
+"""The tests in headless chromium: the bridge (tests/cases.js in
+tests/page.html) and the demo page (site/index.html).
+
+    python tests/test_browser.py [--threads] [--demo-url URL] [-v]
+
+--threads: the threaded runtime (env/r-env.mt.tar.gz).
+--demo-url: only the demo test, against a deployed page.
+"""
+
+import sys
+import time
+
+from playwright.sync_api import sync_playwright
+
+from serve import start
+
+TIMEOUT = 180_000
+
+
+class Checks:
+    def __init__(self, label):
+        self.label, self.passed, self.failed = label, 0, 0
+
+    def check(self, name, ok, detail=""):
+        self.passed += bool(ok)
+        self.failed += not ok
+        if not ok or "-v" in sys.argv:
+            print(f"{'ok  ' if ok else 'FAIL'} [{self.label}] {name}{'' if ok else ': ' + str(detail)}", flush=True)
+
+
+def bridge(page, base, threads, checks):
+    page.goto(f"{base}/tests/page.html{'?threads' if threads else ''}")
+    page.wait_for_function("window.results", timeout=TIMEOUT)
+    results = page.evaluate("window.results")
+    if "fatal" in results:
+        checks.check("R starts", False, results["fatal"])
+        return
+    for r in results["results"]:
+        checks.check(r["name"] + (f" ({r['note']})" if r.get("note") else ""), r["ok"], r.get("error"))
+    print(f"     jspi: {results['jspi']}")
+
+
+def demo(page, url, threads, checks):
+    canvas = "document.getElementById('canvas').toDataURL()"
+    output = "document.getElementById('output').textContent"
+    blank = page.evaluate("(() => { const c = document.createElement('canvas'); c.width = 480; c.height = 360; return c.toDataURL(); })()")
+
+    def run(code):
+        page.evaluate("code => window.demo.setCode(code)", code)
+        page.click("#run")
+
+    def wait_output(text):
+        try:
+            page.wait_for_function(f"{output}.includes({text!r})", timeout=20_000)
+            return True
+        except Exception:
+            return False
+
+    page.goto(url + ("?threads=1" if threads else ""))
+    page.wait_for_function("window.demo && window.demo.ready", timeout=TIMEOUT)
+    status = page.inner_text("#status")
+    print(f"     status: {status}")
+    checks.check("status line", "ready" in status and f"threads: {'yes' if threads else 'no'}" in status, status)
+    checks.check("editor is CodeMirror", page.evaluate("!!document.querySelector('#editor .cm-editor')"))
+
+    # the first example ran at start
+    checks.check("static drawing: prints", wait_output("largest value"), page.evaluate(output))
+    checks.check("static drawing: canvas drawn", page.evaluate(canvas) != blank)
+
+    # code typed into the editor, Run button
+    run('ctx <- js$document$getElementById("canvas")$getContext("2d")\nctx$fillStyle <- "rgb(255, 0, 0)"\nctx$fillRect(0, 0, 480, 360)\nprint("typed code ran")')
+    checks.check("run: prints", wait_output("typed code ran"), page.evaluate(output))
+    pixel = page.evaluate("Array.from(document.getElementById('canvas').getContext('2d').getImageData(10, 10, 1, 1).data)")
+    checks.check("run: pixel is red", pixel == [255, 0, 0, 255], pixel)
+
+    # animation, then Stop
+    page.select_option("#examples", "animation")
+    checks.check("animation: starts", wait_output("animating"))
+    first = page.evaluate(canvas)
+    time.sleep(0.5)
+    second = page.evaluate(canvas)
+    checks.check("animation: canvas changes", first != second)
+    page.click("#stop")
+    time.sleep(0.2)
+    first = page.evaluate(canvas)
+    time.sleep(0.5)
+    checks.check("stop: canvas no longer changes", first == page.evaluate(canvas))
+    checks.check("stop: canvas cleared", first == blank)
+
+    # mouse
+    page.select_option("#examples", "mouse")
+    time.sleep(0.5)
+    before = page.evaluate(canvas)
+    box = page.locator("#canvas").bounding_box()
+    for i in range(10):
+        page.mouse.move(box["x"] + 50 + 20 * i, box["y"] + 100 + 10 * i)
+    checks.check("mouse: moving paints", before != page.evaluate(canvas))
+    page.mouse.click(box["x"] + 100, box["y"] + 100)
+    checks.check("mouse: click handled in R", wait_output("cleared (click 1"), page.evaluate(output))
+    # a new run removes the listeners of the one before
+    run('cat("no listeners now\\n")')
+    wait_output("no listeners now")
+    page.mouse.click(box["x"] + 100, box["y"] + 100)
+    time.sleep(0.3)
+    checks.check("run: listeners of the last run are gone", "cleared" not in page.evaluate(output), page.evaluate(output))
+
+    # errors
+    run('f <- function() stop("this is a readable error")\nf()')
+    checks.check("error: R's message", wait_output("this is a readable error"), page.evaluate(output))
+    checks.check("error: shown as error", page.evaluate("!!document.querySelector('#output .error')"))
+    run("x <- (1 +")
+    checks.check("error: syntax error", wait_output("unexpected"), page.evaluate(output))
+    run('js$document$nope$nothing()')
+    checks.check("error: JavaScript side", wait_output("non-function"), page.evaluate(output))
+
+    # density (stats)
+    page.select_option("#examples", "density")
+    checks.check("density: prints a summary", wait_output("Median"), page.evaluate(output))
+
+    # async
+    if page.evaluate("window.demo.R.jspi"):
+        page.select_option("#examples", "async: await")
+        checks.check("await: fetch", wait_output("fetched: @derthorsten/rjs"), page.evaluate(output))
+        first = page.evaluate(canvas)
+        time.sleep(0.5)
+        checks.check("await: loop draws while the page lives", first != page.evaluate(canvas))
+        page.click("#stop")
+        time.sleep(0.3)
+        run('cat("after the stop\\n")')
+        checks.check("await: stopped, next run works", wait_output("after the stop"), page.evaluate(output))
+    else:
+        print("     no JSPI in this browser: await example not run")
+
+
+def main():
+    threads = "--threads" in sys.argv
+    demo_url = sys.argv[sys.argv.index("--demo-url") + 1] if "--demo-url" in sys.argv else None
+    checks = Checks(("threads" if threads else "no threads") + (", deployed" if demo_url else ""))
+    server, base = start()
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        page.on("pageerror", lambda error: print(f"     [page error] {error}"))
+        try:
+            if not demo_url:
+                bridge(page, base, threads, checks)
+            demo(page, demo_url or f"{base}/site/index.html", threads, checks)
+        finally:
+            browser.close()
+            server.shutdown()
+    print(f"browser ({checks.label}): {checks.passed} passed, {checks.failed} failed")
+    sys.exit(1 if checks.failed else 0)
+
+
+if __name__ == "__main__":
+    main()

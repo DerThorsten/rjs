@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>rjs: R draws on a canvas</title>
+    <style>
+      :root {
+        --bg: #1e1e1e;
+        --panel: #252526;
+        --border: #3c3c3c;
+        --text: #d4d4d4;
+        --dim: #858585;
+        --accent: #0e639c;
+        --error: #f48771;
+        --ok: #89d185;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.4 system-ui, sans-serif;
+        display: grid;
+        grid-template-rows: auto 1fr 180px auto;
+        grid-template-columns: 1fr auto;
+        grid-template-areas: "bar bar" "editor canvas" "output output" "status status";
+      }
+      header {
+        grid-area: bar;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        padding: 8px 12px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+      }
+      header h1 {
+        font-size: 15px;
+        margin: 0 12px 0 0;
+      }
+      header .space {
+        flex: 1;
+      }
+      button,
+      select {
+        font: inherit;
+        color: var(--text);
+        background: #3a3d41;
+        border: 1px solid var(--border);
+        border-radius: 3px;
+        padding: 4px 12px;
+        cursor: pointer;
+      }
+      button#run {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      a {
+        color: #3794ff;
+      }
+      #editor {
+        grid-area: editor;
+        min-width: 0;
+        min-height: 0;
+        overflow: auto;
+        border-right: 1px solid var(--border);
+      }
+      #editor .cm-editor {
+        height: 100%;
+        font-size: 13px;
+      }
+      #editor textarea {
+        width: 100%;
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        border: 0;
+        padding: 8px;
+        font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace;
+        resize: none;
+        outline: none;
+      }
+      #stage {
+        grid-area: canvas;
+        padding: 12px;
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+        overflow: auto;
+      }
+      canvas {
+        background: #111;
+        border: 1px solid var(--border);
+        max-width: 100%;
+      }
+      #output {
+        grid-area: output;
+        margin: 0;
+        padding: 8px 12px;
+        overflow: auto;
+        background: var(--panel);
+        border-top: 1px solid var(--border);
+        font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace;
+        white-space: pre-wrap;
+      }
+      #output .error {
+        color: var(--error);
+      }
+      #output .stderr {
+        color: #cca700;
+      }
+      #status {
+        grid-area: status;
+        padding: 3px 12px;
+        font-size: 12px;
+        color: #fff;
+        background: #007acc;
+      }
+      #status.error {
+        background: #a1260d;
+      }
+      @media (max-width: 900px) {
+        body {
+          grid-template-columns: 1fr;
+          grid-template-rows: auto 40vh auto 160px auto;
+          grid-template-areas: "bar" "editor" "canvas" "output" "status";
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>rjs</h1>
+      <select id="examples" title="examples"></select>
+      <button id="run" disabled title="Ctrl/Cmd+Enter">Run</button>
+      <button id="stop" disabled>Stop / Reset</button>
+      <span class="space"></span>
+      <a id="threads-link" href="?threads=1">threads build</a>
+      <a href="https://github.com/DerThorsten/rjs">source</a>
+    </header>
+    <div id="editor"></div>
+    <div id="stage"><canvas id="canvas" width="480" height="360"></canvas></div>
+    <pre id="output"></pre>
+    <div id="status">loading R ...</div>
+
+    <script type="module">
+      // Where the runtime and R's files are. For a CDN: the URL of the npm
+      // package's dist/ folder, and of an archive made by tools/pack_env.py.
+      const DIST = "./dist/";
+      const threads = new URLSearchParams(location.search).has("threads");
+      const ENV = threads ? "./env/r-env.mt.tar.gz" : "./env/r-env.tar.gz";
+
+      const $ = (id) => document.getElementById(id);
+
+      // ---- examples -------------------------------------------------------
+      const examples = {
+        "static drawing": `# R draws on the canvas of this page: \`js\` is JavaScript's global object.
+canvas <- js$document$getElementById("canvas")
+ctx <- canvas$getContext("2d")
+w <- canvas$width; h <- canvas$height
+
+ctx$fillStyle <- "#111"
+ctx$fillRect(0, 0, w, h)
+
+# a bar chart of random numbers
+values <- sort(runif(12), decreasing = TRUE)
+bar <- w / length(values)
+for (i in seq_along(values)) {
+  ctx$fillStyle <- hcl.colors(length(values), "Viridis")[i]
+  ctx$fillRect((i - 1) * bar + 4, h - values[i] * (h - 60), bar - 8, values[i] * (h - 60))
+}
+
+ctx$fillStyle <- "#eee"
+ctx$font <- "20px sans-serif"
+ctx$fillText(paste("Hello from", R.version.string), 16, 32)
+
+cat("largest value:", round(values[1], 3), "\\n")
+print(summary(values))
+`,
+        "animation": `# Bouncing balls: the state is a few R vectors, one requestAnimationFrame
+# callback (an R function) moves and draws them.
+canvas <- js$document$getElementById("canvas")
+ctx <- canvas$getContext("2d")
+w <- canvas$width; h <- canvas$height
+
+n <- 40
+x <- runif(n, 20, w - 20); y <- runif(n, 20, h - 20)
+vx <- rnorm(n, sd = 2);    vy <- rnorm(n, sd = 2)
+r <- runif(n, 4, 12)
+colors <- hcl.colors(n, "Plasma")
+tau <- 2 * pi
+frames <- 0
+
+step <- function(time) {
+  x <<- x + vx; y <<- y + vy
+  vx <<- ifelse(x < r | x > w - r, -vx, vx)   # vectorised: all balls at once
+  vy <<- ifelse(y < r | y > h - r, -vy, vy)
+  ctx$fillStyle <- "rgba(17, 17, 17, 0.3)"
+  ctx$fillRect(0, 0, w, h)
+  for (i in 1:n) {
+    ctx$fillStyle <- colors[i]
+    ctx$beginPath()
+    ctx$arc(x[i], y[i], r[i], 0, tau)
+    ctx$fill()
+  }
+  frames <<- frames + 1
+  if (frames %% 120 == 0) cat(frames, "frames\\n")
+  js$requestAnimationFrame(step)
+}
+js$requestAnimationFrame(step)
+cat("animating", n, "balls\\n")
+`,
+        "mouse": `# Move the mouse over the canvas to paint, click to clear.
+canvas <- js$document$getElementById("canvas")
+ctx <- canvas$getContext("2d")
+w <- canvas$width; h <- canvas$height
+ctx$fillStyle <- "#111"
+ctx$fillRect(0, 0, w, h)
+ctx$fillStyle <- "#888"
+ctx$font <- "14px sans-serif"
+ctx$fillText("move the mouse here, click to clear", 12, 24)
+
+hue <- 0
+canvas$addEventListener("mousemove", function(event) {
+  hue <<- (hue + 3) %% 360
+  ctx$fillStyle <- hcl(hue, 80, 70)
+  ctx$beginPath()
+  ctx$arc(event$offsetX, event$offsetY, 8, 0, 2 * pi)
+  ctx$fill()
+})
+
+clicks <- 0
+canvas$addEventListener("click", function(event) {
+  clicks <<- clicks + 1
+  ctx$fillStyle <- "#111"
+  ctx$fillRect(0, 0, w, h)
+  cat("cleared (click ", clicks, " at ", event$offsetX, ", ", event$offsetY, ")\\n", sep = "")
+})
+`,
+        "density": `# What R is good at: 5000 draws from a mixture, a histogram and a kernel
+# density estimate (stats::density), drawn with canvas paths.
+canvas <- js$document$getElementById("canvas")
+ctx <- canvas$getContext("2d")
+w <- canvas$width; h <- canvas$height
+ctx$fillStyle <- "#111"; ctx$fillRect(0, 0, w, h)
+
+x <- c(rnorm(3000, -2, 0.8), rnorm(2000, 1.5, 1.2))
+hist <- hist(x, breaks = 40, plot = FALSE)
+dens <- density(x)
+
+sx <- function(v) (v - min(dens$x)) / diff(range(dens$x)) * w
+sy <- function(v) h - 20 - v / max(hist$density, dens$y) * (h - 60)
+
+ctx$fillStyle <- "#264f78"
+for (i in seq_along(hist$density)) {
+  left <- sx(hist$breaks[i]); right <- sx(hist$breaks[i + 1])
+  ctx$fillRect(left, sy(hist$density[i]), right - left - 1, h - 20 - sy(hist$density[i]))
+}
+
+ctx$strokeStyle <- "#f92672"; ctx$lineWidth <- 2
+ctx$beginPath()
+ctx$moveTo(sx(dens$x[1]), sy(dens$y[1]))
+for (i in 2:length(dens$x)) ctx$lineTo(sx(dens$x[i]), sy(dens$y[i]))
+ctx$stroke()
+
+ctx$fillStyle <- "#eee"; ctx$font <- "14px sans-serif"
+ctx$fillText(sprintf("n = %d, bandwidth = %.3f", length(x), dens$bw), 12, 22)
+print(summary(x))
+`,
+        "async: await": `# js_await() waits for a JavaScript promise while the page stays alive
+# (needs JSPI: Chrome and Edge have it). The animation is a plain loop.
+canvas <- js$document$getElementById("canvas")
+ctx <- canvas$getContext("2d")
+w <- canvas$width; h <- canvas$height
+ctx$fillStyle <- "#111"; ctx$fillRect(0, 0, w, h)
+
+# fetch a file from the server and parse it
+response <- js_await(js$fetch("package.json"))
+info <- as_r(js_await(response$json()))
+cat("fetched:", info$name, info$version, "\\n")
+
+# a random walk, drawn step by step
+x <- w / 2; y <- h / 2
+for (i in 1:600) {
+  nx <- min(max(x + rnorm(1, sd = 6), 0), w)
+  ny <- min(max(y + rnorm(1, sd = 6), 0), h)
+  ctx$strokeStyle <- hcl(i * 0.6, 90, 70)
+  ctx$beginPath(); ctx$moveTo(x, y); ctx$lineTo(nx, ny); ctx$stroke()
+  x <- nx; y <- ny
+  js_await(js_sleep(16))
+}
+cat("done\\n")
+`,
+      };
+
+      // ---- editor: CodeMirror 6 from a CDN, a textarea if that fails -------
+      let getCode, setCode;
+      async function createEditor(onRun) {
+        try {
+          // (only the major version is given: esm.sh then resolves one copy of
+          // @codemirror/state and @codemirror/view for all of them)
+          const cm = "https://esm.sh/";
+          const [{ EditorView, basicSetup }, { keymap }, { Prec }, { StreamLanguage }, { r }, { oneDark }] = await Promise.all([
+            import(cm + "codemirror@6"),
+            import(cm + "@codemirror/view@6"),
+            import(cm + "@codemirror/state@6"),
+            import(cm + "@codemirror/language@6"),
+            import(cm + "@codemirror/legacy-modes@6/mode/r"),
+            import(cm + "@codemirror/theme-one-dark@6"),
+          ]);
+          const runKey = Prec.highest(keymap.of([{ key: "Mod-Enter", run: () => (onRun(), true) }]));
+          const view = new EditorView({ parent: $("editor"), extensions: [runKey, basicSetup, StreamLanguage.define(r), oneDark] });
+          getCode = () => view.state.doc.toString();
+          setCode = (code) => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: code } });
+        } catch (error) {
+          console.warn("CodeMirror did not load, using a plain text area", error);
+          $("editor").innerHTML = "";
+          const area = $("editor").appendChild(document.createElement("textarea"));
+          area.spellcheck = false;
+          area.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) onRun();
+          });
+          getCode = () => area.value;
+          setCode = (code) => (area.value = code);
+        }
+        // for tests and the console
+        window.demo = { getCode, setCode, run: onRun, reset };
+      }
+
+      // ---- output -----------------------------------------------------------
+      function print(line, kind = "") {
+        const span = $("output").appendChild(document.createElement("span"));
+        span.className = kind;
+        span.textContent = line + "\n";
+        $("output").scrollTop = $("output").scrollHeight;
+      }
+
+      function status(message, error = false) {
+        $("status").textContent = message;
+        $("status").className = error ? "error" : "";
+      }
+
+      // ---- what a run started: timers and listeners with an R function ------
+      let R = null;
+      let started = [];
+      const track = (owner, name, undo) => {
+        const original = owner[name];
+        owner[name] = function (...args) {
+          const result = original.apply(this, args);
+          if (R && args.some((a) => R.isR(a))) started.push(() => undo(this, result, args));
+          return result;
+        };
+      };
+      track(window, "requestAnimationFrame", (_, id) => cancelAnimationFrame(id));
+      track(window, "setTimeout", (_, id) => clearTimeout(id));
+      track(window, "setInterval", (_, id) => clearInterval(id));
+      track(EventTarget.prototype, "addEventListener", (target, _, args) => target.removeEventListener(...args));
+
+      function reset() {
+        R?.interrupt(); // a run that waits in js_await
+        started.forEach((undo) => undo());
+        started = [];
+      }
+
+      let run = 0;
+      async function runCode() {
+        if (!R) return;
+        reset();
+        $("output").textContent = "";
+        const id = ++run;
+        try {
+          await R.evalAsync(getCode());
+        } catch (error) {
+          if (error.message !== "Error: interrupted") print("Error: " + error.message, "error");
+          else if (id === run) print("(stopped)", "stderr");
+        }
+      }
+
+      // ---- start --------------------------------------------------------------
+      for (const name of Object.keys(examples)) $("examples").add(new Option(name));
+      $("examples").addEventListener("change", () => {
+        setCode(examples[$("examples").value]);
+        runCode();
+      });
+      $("run").addEventListener("click", runCode);
+      $("stop").addEventListener("click", () => {
+        reset();
+        const ctx = $("canvas").getContext("2d");
+        ctx.clearRect(0, 0, $("canvas").width, $("canvas").height);
+        $("output").textContent = "";
+      });
+      if (threads) {
+        $("threads-link").textContent = "no-threads build";
+        $("threads-link").href = "?";
+      }
+
+      async function start() {
+        // The threaded runtime needs a cross-origin isolated page. Where the
+        // server does not send the headers (GitHub Pages), a service worker
+        // adds them; it takes effect after one reload.
+        if (threads && !crossOriginIsolated && "serviceWorker" in navigator && !sessionStorage.getItem("coi")) {
+          sessionStorage.setItem("coi", "1");
+          await navigator.serviceWorker.register("./coi.js");
+          await navigator.serviceWorker.ready;
+          location.reload();
+          return;
+        }
+        const t0 = performance.now();
+        const editor = createEditor(runCode).then(() => setCode(examples["static drawing"]));
+        try {
+          const { createRjs } = await import(DIST + "rjs.js");
+          R = await createRjs({
+            env: ENV,
+            threads,
+            stdout: (line) => print(line),
+            stderr: (line) => (print(line, "stderr"), console.warn(line)),
+          });
+        } catch (error) {
+          status("R did not start: " + error.message, true);
+          throw error;
+        }
+        await editor;
+        const seconds = ((performance.now() - t0) / 1000).toFixed(1);
+        const version = R.eval("paste(R.version$major, R.version$minor, sep = '.')");
+        status(`ready · R ${version} · started in ${seconds} s · threads: ${threads ? "yes" : "no"} · await (JSPI): ${R.jspi ? "yes" : "no"}`);
+        $("output").textContent = "";
+        $("run").disabled = $("stop").disabled = false;
+        window.demo.R = R;
+        window.demo.ready = true;
+        runCode();
+      }
+      start();
+    </script>
+  </body>
+</html>

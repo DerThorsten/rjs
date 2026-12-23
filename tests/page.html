@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- Runs tests/cases.js in the page; test_browser.py reads window.results. ?threads: the threaded runtime. -->
+<meta charset="utf-8" />
+<title>rjs tests</title>
+<pre id="log"></pre>
+<script type="module">
+  import { createRjs } from "../dist/rjs.js";
+  import { runCases } from "./cases.js";
+
+  const threads = new URLSearchParams(location.search).has("threads");
+  const lines = [];
+  const out = (line) => (lines.push(line), console.log(line));
+  try {
+    const R = await createRjs({ env: threads ? "../env/r-env.mt.tar.gz" : "../env/r-env.tar.gz", threads, stdout: out, stderr: out });
+    const results = await runCases(R, { lines, url: new URL("./data.json", location.href).href });
+    document.getElementById("log").textContent = results.map((r) => `${r.ok ? "ok  " : "FAIL"} ${r.name} ${r.note ?? ""}${r.error ?? ""}`).join("\n");
+    window.results = { results, jspi: R.jspi };
+  } catch (error) {
+    window.results = { fatal: String(error?.stack ?? error) };
+  }
+</script>

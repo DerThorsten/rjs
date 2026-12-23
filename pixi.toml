@@ -1,0 +1,118 @@
+# rjs: R in the browser with an R <-> JavaScript bridge.
+#
+#   pixi run build        # dist/: the runtime without threads + the loader
+#   pixi run build-mt     # dist/: the runtime with threads
+#   pixi run test         # build both, node test, browser tests (headless chromium)
+#   pixi run serve        # the demo: http://127.0.0.1:8123/
+#   pixi run npm-pack     # what the npm package would hold
+#
+# Environments: `default` / `mt` = the native tools with the emscripten
+# compiler without / with threads (the two ABI flavors of the channel);
+# `host` / `host-mt` = the wasm R of that flavor that rjs is linked against
+# and that the page loads (they cannot run here: the tasks `envs*` install
+# them with `pixi install --platform`).
+[workspace]
+name = "rjs"
+channels = ["https://prefix.dev/emscripten-forge/7x-experimental", "conda-forge"]
+platforms = ["osx-arm64", "linux-64", "emscripten-wasm32"]
+
+[feature.tools]
+platforms = ["osx-arm64", "linux-64"]
+
+[feature.tools.dependencies]
+nodejs = "*"
+python = "3.13.*"
+playwright = "*"
+playwright-python = "*"
+
+[feature.compiler]
+platforms = ["osx-arm64", "linux-64"]
+dependencies = { emscripten_emscripten-wasm32 = "*" }
+
+[feature.compiler-mt]
+platforms = ["osx-arm64", "linux-64"]
+dependencies = { emscripten-mt_emscripten-wasm32 = "*" }
+
+# R and one R package with compiled code (a side module, for the tests)
+[feature.r]
+platforms = ["emscripten-wasm32"]
+dependencies = { r-base = "4.5.*", r-jsonlite = "*" }
+
+[feature.nothreads]
+platforms = ["emscripten-wasm32"]
+dependencies = { emscripten-abi = { version = "*", build = "*nothreads*" } }
+
+[feature.pthreads]
+platforms = ["emscripten-wasm32"]
+dependencies = { emscripten-abi = { version = "*", build = "*pthreads*" } }
+
+[environments]
+default = ["tools", "compiler"]
+mt = { features = ["tools", "compiler-mt"], no-default-feature = true }
+host = { features = ["r", "nothreads"], no-default-feature = true }
+host-mt = { features = ["r", "pthreads"], no-default-feature = true }
+
+[tasks.envs]
+description = "Install the wasm environment (no threads)"
+cmd = "pixi install -q -e host --platform emscripten-wasm32"
+
+[tasks.envs-mt]
+description = "Install the wasm environment (threads)"
+cmd = "pixi install -q -e host-mt --platform emscripten-wasm32"
+
+[tasks.build]
+description = "Build the runtime without threads: dist/rjs-runtime.js + .wasm, dist/rjs.js"
+depends-on = ["envs"]
+cmd = "PREFIX=$PIXI_PROJECT_ROOT/.pixi/envs/host bash build.sh"
+
+[tasks.build-mt]
+description = "Build the runtime with threads: dist/rjs-runtime.mt.js + .wasm"
+depends-on = ["envs-mt"]
+cmd = "pixi run -q -e mt bash -c 'PREFIX=$PIXI_PROJECT_ROOT/.pixi/envs/host-mt bash build.sh'"
+
+# What the page loads of R: one archive per flavor, without help pages,
+# translations and fonts.
+[tasks.pack]
+description = "Pack R's files for the browser: env/r-env.tar.gz"
+depends-on = ["envs"]
+cmd = "python tools/pack_env.py .pixi/envs/host env/r-env.tar.gz --small"
+
+[tasks.pack-mt]
+description = "Pack R's files (threads flavor): env/r-env.mt.tar.gz"
+depends-on = ["envs-mt"]
+cmd = "python tools/pack_env.py .pixi/envs/host-mt env/r-env.mt.tar.gz --small"
+
+# The static site (what GitHub Pages gets): the demo with dist/ and env/
+[tasks.site]
+description = "Assemble site/ from demo/, dist/ and env/"
+cmd = "rm -rf site && mkdir -p site && cp demo/index.html demo/coi.js package.json site/ && cp -r dist site/dist && cp -r env site/env"
+
+[tasks.serve]
+description = "Serve the demo: http://127.0.0.1:8123/ (with the headers threads need)"
+depends-on = ["site"]
+cmd = "python tests/serve.py 8123 site"
+
+[tasks.browsers]
+cmd = "playwright install chromium"
+
+[tasks.test-node]
+description = "The bridge tests in node"
+cmd = "node tests/test_node.mjs"
+
+[tasks.test-browser]
+description = "The bridge tests and the demo in headless chromium"
+depends-on = ["browsers", "pack", "site"]
+cmd = "python tests/test_browser.py"
+
+[tasks.test-browser-mt]
+description = "The same with the threaded runtime"
+depends-on = ["browsers", "pack-mt", "site"]
+cmd = "python tests/test_browser.py --threads"
+
+[tasks.test]
+description = "Build both runtimes, run all tests"
+depends-on = ["build", "build-mt", "pack", "pack-mt", "test-node", "test-browser", "test-browser-mt"]
+
+[tasks.npm-pack]
+description = "List what the npm package would hold (nothing is published)"
+cmd = "npm pack --dry-run"
