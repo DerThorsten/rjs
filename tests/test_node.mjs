@@ -1,16 +1,23 @@
-// The bridge tests in node, on the unpacked environment (no threads: node
-// has no web workers of the kind the threaded runtime starts).
-//   node tests/test_node.mjs [environment]
-import { fileURLToPath } from "node:url";
-import { createRjs } from "../dist/rjs.js";
+// The bridge tests in node, on an unpacked environment.
+//   node tests/test_node.mjs [--threads] [environment]
+// RJS_DIST: the folder with rjs.js and the runtime (default: ../dist).
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { runCases } from "./cases.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+const args = process.argv.slice(2);
+const threads = args.includes("--threads");
+const env = args.find((a) => !a.startsWith("--")) ?? `${root}.pixi/envs/${threads ? "host-mt" : "host"}`;
+const dist = pathToFileURL(process.env.RJS_DIST ?? `${root}dist`).href;
+const { createRjs } = await import(`${dist}/rjs.js`);
+
 const lines = [];
 const out = (line) => (lines.push(line), console.log(line));
-const R = await createRjs({ env: process.argv[2] ?? `${root}.pixi/envs/host`, stdout: out, stderr: out });
+const R = await createRjs({ env, threads, stdout: out, stderr: out });
 const results = await runCases(R, { lines });
-for (const r of results) console.log(`${r.ok ? "ok  " : "FAIL"} ${r.name}${r.note ? ` (${r.note})` : ""}${r.ok ? "" : "\n" + r.error}`);
+for (const r of results) {
+  if (!r.ok || args.includes("-v")) console.log(`${r.ok ? "ok  " : "FAIL"} ${r.name}${r.note ? ` (${r.note})` : ""}${r.ok ? "" : ": " + r.error}`);
+}
 const failed = results.filter((r) => !r.ok).length;
-console.log(`node: ${results.length - failed} passed, ${failed} failed (jspi: ${R.jspi})`);
+console.log(`node (${threads ? "threads" : "no threads"}): ${results.length - failed} passed, ${failed} failed (jspi: ${R.jspi})`);
 process.exit(failed ? 1 : 0);

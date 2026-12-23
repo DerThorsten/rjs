@@ -1,0 +1,63 @@
+# Draft of the emscripten-forge recipe (recipes_wasm/rjs). Not in the recipes
+# repo yet. The source is this checkout; a release would use the tag's tarball.
+context:
+  name: rjs
+  version: 0.1.0
+  r_build_string: ${{ r_base | version_to_buildstring }}
+
+package:
+  name: ${{ name }}
+  version: ${{ version }}
+
+source:
+  path: ..
+  use_gitignore: true
+
+build:
+  number: 0
+  # One build per R version (the main module links libR.so of that version)
+  # and per ABI flavor (from the compiler: emscripten / emscripten-mt).
+  string: ${{ "r" ~ r_build_string ~ "h" ~ (hash ~ "_" ~ build_number) }}
+  # wasm64: not yet (pointers cross the bridge as JavaScript numbers)
+  skip: ${{ target_platform == "emscripten-wasm64" }}
+
+requirements:
+  build:
+  - ${{ compiler("c") }}
+  host:
+  - r-base ==${{ r_base }}
+  # run: r-base, through its run export
+
+tests:
+- package_contents:
+    files:
+    - lib_js/rjs/rjs.js
+    - lib_js/rjs/rjs-runtime*.js
+    - lib_js/rjs/rjs-runtime*.wasm
+- script:
+  # the bridge tests in node, on the environment the package is installed in
+  - if [ -f "$PREFIX/lib_js/rjs/rjs-runtime.mt.js" ]; then THREADS=--threads; fi
+  - RJS_DIST=$PREFIX/lib_js/rjs node tests/test_node.mjs ${THREADS:-} $PREFIX
+  files:
+    source:
+    - tests/test_node.mjs
+    - tests/cases.js
+  requirements:
+    build:
+    - nodejs
+    run:
+    - r-jsonlite
+- script: generic-testing
+  requirements:
+    build:
+    - generic-testing
+
+about:
+  homepage: https://github.com/DerThorsten/rjs
+  license: GPL-3.0-or-later
+  license_family: GPL
+  summary: R as a main module with an R <-> JavaScript bridge, for web pages (what pyjs is for Python)
+
+extra:
+  recipe-maintainers:
+  - DerThorsten

@@ -99,6 +99,10 @@ cmd = "playwright install chromium"
 description = "The bridge tests in node"
 cmd = "node tests/test_node.mjs"
 
+[tasks.test-node-mt]
+description = "The bridge tests in node, threaded runtime"
+cmd = "node tests/test_node.mjs --threads"
+
 [tasks.test-browser]
 description = "The bridge tests and the demo in headless chromium"
 depends-on = ["browsers", "pack", "site"]
@@ -111,7 +115,7 @@ cmd = "python tests/test_browser.py --threads"
 
 [tasks.test]
 description = "Build both runtimes, run all tests"
-depends-on = ["build", "build-mt", "pack", "pack-mt", "test-node", "test-browser", "test-browser-mt"]
+depends-on = ["build", "build-mt", "pack", "pack-mt", "test-node", "test-node-mt", "test-browser", "test-browser-mt"]
 
 [tasks.npm-pack]
 description = "List what the npm package would hold (nothing is published)"

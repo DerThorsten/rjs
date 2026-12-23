@@ -63,6 +63,7 @@ const cases = {
     expect(typeof add, "function");
     expect(add(2, 3), 5);
     expect(R.eval("paste")("a", "b"), "a b");
+    expect(R.isR(add) && !R.isR(() => 1) && !R.isR(null), true);
   },
   "R values without a JavaScript form come back unchanged"(R) {
     const env = R.eval("e <- new.env(); assign('v', 42, e); e");
@@ -192,6 +193,7 @@ const cases = {
     expect(R.eval("round(sd(c(1, 2, 3, 4)), 4)"), 1.291); // stats
     expect(R.eval("unname(round(coef(lm(y ~ x, data.frame(x = 1:10, y = 2 * (1:10) + 1))), 6))"), [1, 2]); // LAPACK
     expect(R.eval("as.character(jsonlite::toJSON(list(a = 1), auto_unbox = TRUE))"), '{"a":1}');
+    expect(R.eval("isVirtualClass('vector')"), true); // methods
   },
   "output"(R, context) {
     context.lines.length = 0;
@@ -250,12 +252,22 @@ const cases = {
     if (!/cannot wait here/.test(message)) throw new Error(message);
     expect(await R.evalAsync("js_can_await()"), true);
   },
+  async "interrupt: a waiting evalAsync fails, the next one runs"(R) {
+    if (!R.jspi) return "skipped: no JSPI";
+    const pending = R.evalAsync("js_await(js_sleep(10000)); 'not reached'");
+    await sleep(20);
+    R.interrupt();
+    await expectRejects(pending, /interrupted/);
+    expect(await R.evalAsync("'next'"), "next");
+  },
   // ---- threads ------------------------------------------------------------
   "threads"(R) {
     const value = R.eval('.Call("rjs_thread_test", 4L, PACKAGE = "(embedding)")');
     if (!R.threads) return expect(value, null); // NA: built without threads
     expect(value, 4 * 500500);
-    // more threads than the pool has: an error, not a hang
+    // more threads than the pool has (8): an error, not a hang. (node starts
+    // a worker at once, it has no such limit)
+    if (typeof document === "undefined") return;
     expectThrows(() => R.eval('.Call("rjs_thread_test", 64L, PACKAGE = "(embedding)")'), /cannot start thread/);
   },
 };

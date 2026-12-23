@@ -31,7 +31,7 @@ jobs:
       - name: Build both runtimes, pack R's files
         run: pixi run build && pixi run build-mt && pixi run pack && pixi run pack-mt
       - name: Test in node
-        run: pixi run test-node
+        run: pixi run test-node && pixi run test-node-mt
       - name: Test in chromium
         run: |
           pixi run playwright install --with-deps chromium
