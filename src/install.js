@@ -64,13 +64,29 @@ export function createInstall({ module, threads = false, installed = [], mambajs
     const seconds = () => ((performance.now() - t0) / 1000).toFixed(1);
     // in node the archive reader needs `require` (it is bundled as an ES module)
     if (typeof process === "object" && process.versions?.node) globalThis.require ??= (await import("node:module")).createRequire(import.meta.url);
-    const mamba = await import(/* @vite-ignore */ /* webpackIgnore: true */ mambajs);
-
     // Installed packages are pinned: for the solver they would only be a
     // preference (it would replace R by a newer R).
     const pins = [`emscripten-abi=*=${threads ? "pthreads" : "nothreads"}_*`, ...installed.map((p) => `${p.name}==${p.version}=${p.build}`)];
-    const empty = { lockVersion: mamba.MAMBAJS_LOCK_VERSION, platform: "emscripten-wasm32", specs: [], packages: {}, pipPackages: {} };
-    const lock = await mamba.solve({ ymlOrSpecs: [...specs, ...pins], currentLock: { ...empty, ...mamba.formatChannels(channels) } });
+    // The solver (rattler, wasm) fails on a channel whose server compresses
+    // repodata.json ("Content-Encoding: gzip": GitHub Pages, most static
+    // hosts): "time not implemented on this platform". The body is unpacked
+    // by fetch already; the solver does not get to see the header.
+    const fetch = globalThis.fetch;
+    globalThis.fetch = async (...args) => {
+      const response = await fetch(...args);
+      if (!response.headers.has("content-encoding")) return response;
+      const copy = new Response(response.body, response);
+      copy.headers.delete("content-encoding");
+      return Object.defineProperty(copy, "url", { value: response.url });
+    };
+    let mamba, lock;
+    try {
+      mamba = await import(/* @vite-ignore */ /* webpackIgnore: true */ mambajs);
+      const empty = { lockVersion: mamba.MAMBAJS_LOCK_VERSION, platform: "emscripten-wasm32", specs: [], packages: {}, pipPackages: {} };
+      lock = await mamba.solve({ ymlOrSpecs: [...specs, ...pins], currentLock: { ...empty, ...mamba.formatChannels(channels) } });
+    } finally {
+      globalThis.fetch = fetch;
+    }
     const have = new Set(installed.map((p) => p.name));
     const packages = Object.entries(lock.packages).filter(([, p]) => !have.has(p.name));
     const megabytes = packages.reduce((sum, [, p]) => sum + (p.size ?? 0), 0) / 1e6;
