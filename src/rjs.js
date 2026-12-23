@@ -8,7 +8,7 @@
 // (libR.so, the base packages, further R packages) is not: it comes from a
 // conda environment with `r-base`, given as `env`.
 
-import { createInstall } from "./install.js";
+import { createInstall, loadLibraries } from "./install.js";
 
 const isNode = typeof process === "object" && !!process.versions?.node && typeof document === "undefined";
 
@@ -114,10 +114,9 @@ export async function createRjs({ env, threads = false, pthreadPoolSize, stdout,
   // JSPI: the import `rjs_js_await` suspends R until its promise is settled
   const jspi = typeof WebAssembly.Suspending === "function" && typeof WebAssembly.promising === "function";
   const wasmUrl = new URL(threads ? "rjs-runtime.mt.wasm" : "rjs-runtime.wasm", import.meta.url);
-  let exports;
+  let exports, module;
   const instantiateWasm = (imports, done) => {
-    if (jspi) imports.env.rjs_js_await = new WebAssembly.Suspending(imports.env.rjs_js_await);
-    (async () => {
+    if (jspi) imports.env.rjs_js_await = new WebAssembly.Suspending(imports.env.rjs_js_await);    (async () => {
       const bytes = isNode ? (await import("node:fs")).readFileSync(wasmUrl) : await (await fetch(wasmUrl)).arrayBuffer();
       const { instance, module } = await WebAssembly.instantiate(bytes, imports);
       exports = instance.exports;
@@ -126,7 +125,7 @@ export async function createRjs({ env, threads = false, pthreadPoolSize, stdout,
     return {};
   };
 
-  const module = await runtime.default({ locateFile, instantiateWasm, pthreadPoolSize, print: stdout, printErr: stderr });
+  module = await runtime.default({ locateFile, instantiateWasm, pthreadPoolSize, print: stdout, printErr: stderr });
   Object.values(libUrls).forEach((url) => URL.revokeObjectURL(url));
 
   const installed = []; // the conda packages of the environment
@@ -151,6 +150,10 @@ export async function createRjs({ env, threads = false, pthreadPoolSize, stdout,
   if (!module._rjs_init()) throw new Error("rjs: R did not start");
 
   const rjs = module.rjs;
+  // What dyn.load waits for in evalAsync (see rjs.R). It never rejects:
+  // dyn.load itself reports what is wrong. rjs.preloaded counts.
+  rjs.preloaded = 0;
+  rjs.preload = async (path) => void (rjs.preloaded += await loadLibraries(module, [path]).catch(() => 0));
   const evalR = rjs.eval; // an R function: parse and evaluate in the global environment
   const get = evalR("function(name) get(name, envir = globalenv())");
   const set = evalR("function(name, value) invisible(assign(name, as_r(value), envir = globalenv()))");

@@ -471,6 +471,21 @@ static SEXP c_await(SEXP x) {
   return to_r(r, R_NilValue);
 }
 
+// Before dyn.load, in code that can wait (evalAsync): the library is loaded
+// asynchronously first (rjs.preload of the loader), R waits. A browser's main
+// thread cannot compile a large library synchronously. Elsewhere: nothing.
+EM_JS(int, js_preload, (const char* path), { return Module.rjs.add(Module.rjs.preload(Module.rjs.str(path))); });
+
+static SEXP c_preload(SEXP path) {
+  if (wrong_thread() || !js_can_suspend()) return R_NilValue;
+  int h = js_preload(Rf_translateCharUTF8(STRING_ELT(path, 0)));
+  int r = rjs_js_await(h);
+  js_free(h);
+  if (!r) js_error(); // interrupted (the promise itself never rejects)
+  js_free(r);
+  return R_NilValue;
+}
+
 #ifdef __EMSCRIPTEN_PTHREADS__
 static void* thread_sum(void* arg) {
   double* v = arg; // v[0]: n, v[1]: the result
@@ -516,6 +531,7 @@ static const R_CallMethodDef routines[] = {
     {"rjs_string", (DL_FUNC)c_string, 1},
     {"rjs_can_await", (DL_FUNC)c_can_await, 0},
     {"rjs_await", (DL_FUNC)c_await, 1},
+    {"rjs_preload", (DL_FUNC)c_preload, 1},
     {"rjs_thread_test", (DL_FUNC)c_thread_test, 1},
     {NULL, NULL, 0}};
 

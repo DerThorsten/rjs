@@ -53,5 +53,16 @@ export async function runInstall(R, log = () => {}) {
     expect(added.map((p) => p.name), ["r-yaml"]);
     expect(R.eval("yaml::yaml.load('a: [1, 2]')$a"), [1, 2]);
   });
+  // dyn.load in evalAsync loads the library asynchronously (R waits with JSPI)
+  await check("install: without loading; library() in evalAsync loads asynchronously", async () => {
+    await R.install(["r-stringi"], { log, load: false });
+    const so = "/lib/R/library/stringi/libs/stringi.so";
+    if (R.module.LDSO.loadedLibsByName[so]) throw new Error("stringi.so is loaded already");
+    const before = R.module.rjs.preloaded;
+    expect(await R.evalAsync("library(stringi); stri_reverse('abc')"), "cba");
+    const count = R.module.rjs.preloaded - before;
+    if (R.jspi && count < 1) throw new Error("stringi.so was not loaded asynchronously");
+    return `stringi.so ${(R.FS.stat(so).size / 1e6).toFixed(1)} MB, ${count} loaded asynchronously (jspi: ${R.jspi})`;
+  });
   return results;
 }

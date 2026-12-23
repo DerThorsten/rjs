@@ -42,6 +42,21 @@ js_await <- function(promise) .c("rjs_await", promise)
 # can js_await wait right now?
 js_can_await <- function() .c("rjs_can_await")
 
+# dyn.load (library(x) of a package with compiled code) in code that can wait:
+# the library is first loaded asynchronously, R waits for it as js_await does.
+# A browser's main thread cannot compile a large library synchronously.
+# (Here and not in the C library's dlopen: an import that suspends can only be
+# called where the stack can be suspended, and dlopen is called everywhere.)
+local({
+  load <- dyn.load
+  unlockBinding("dyn.load", baseenv())
+  assign("dyn.load", function(x, ...) {
+    .c("rjs_preload", path.expand(x))
+    load(x, ...)
+  }, envir = baseenv())
+  lockBinding("dyn.load", baseenv())
+})
+
 # a promise that resolves after `ms` milliseconds
 js_sleep <- function(ms) js_new(js$Promise, function(resolve, reject) js$setTimeout(resolve, ms))
 

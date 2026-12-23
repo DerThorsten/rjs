@@ -18,7 +18,7 @@ export const CHANNELS = ["https://prefix.dev/emscripten-forge/7x-experimental", 
 // which emscripten 7 does not export.)
 // Libraries in /lib are loaded globally and are also known by their file name,
 // as a library that needs them asks for them.
-async function loadLibraries(module, paths, log) {
+export async function loadLibraries(module, paths, log = () => {}) {
   const { FS, LDSO, wasmExports } = module;
   const RTLD_NOW = 2, RTLD_GLOBAL = 256;
   const shared = (path) => /^\/lib\/[^/]+$/.test(path);
@@ -53,12 +53,13 @@ async function loadLibraries(module, paths, log) {
  *   downloaded; what gets installed is added.
  * - mambajs: the URL of the bundle (dist/mambajs.js, next to it unpack.wasm)
  *
- * Returns `install(specs, {channels, log})`: a promise of the packages it
- * installed, [{name, version, build, size, seconds}].
+ * Returns `install(specs, {channels, log, load})`: a promise of the packages
+ * it installed, [{name, version, build, size, seconds}]. `load: false`: their
+ * shared libraries are not loaded now (the language loads them when asked).
  */
 export function createInstall({ module, threads = false, installed = [], mambajs }) {
   let untar;
-  const install = async (specs, { channels = CHANNELS, log = () => {} } = {}) => {
+  const install = async (specs, { channels = CHANNELS, log = () => {}, load = true } = {}) => {
     const t0 = performance.now();
     const seconds = () => ((performance.now() - t0) / 1000).toFixed(1);
     // in node the archive reader needs `require` (it is bundled as an ES module)
@@ -91,7 +92,7 @@ export function createInstall({ module, threads = false, installed = [], mambajs
         log(`${seconds()} s  ${p.name} ${p.version} ${p.build} (${((p.size ?? 0) / 1e6).toFixed(2)} MB)`);
       })
     );
-    const count = await loadLibraries(module, Object.values(libs).flat(), log);
+    const count = load ? await loadLibraries(module, Object.values(libs).flat(), log) : 0;
     log(`done in ${seconds()} s${count ? `, ${count} shared libraries loaded` : ""}`);
     const added = packages.map(([, p]) => ({ name: p.name, version: p.version, build: p.build, size: p.size, seconds: p.seconds }));
     installed.push(...added);
