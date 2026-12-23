@@ -67,6 +67,7 @@ web worker: R runs on the page's main thread, so the DOM is there.
 | `as_r(x)` | arrays and plain objects to vectors and lists, all the way down |
 | `js_await(promise)` | waits for a promise, returns its value; a rejection is an R error |
 | `js_can_await()`, `js_sleep(ms)` | can `js_await` wait here; a promise that resolves after `ms` |
+| `rjs_install("ggplot2", ...)` | installs R packages from the conda channels (see "Packages at run time"); in `evalAsync` |
 | `print`, `format`, `as.character` | `<js [object HTMLCanvasElement]>` |
 
 Conversion:
@@ -120,6 +121,11 @@ solver's message if the specs cannot be solved. In the demo: the field next to t
 examples "packages: dplyr" and "packages: ggplot2" (19 packages, 20.5 MB of downloads, about 2 s on a fast
 connection; the plot is drawn by R's svg device and painted on the canvas).
 
+R code can install too: `rjs_install("ggplot2", "dplyr")` (names of R packages, the conda package is
+`r-<name>` in lower case), then `library(ggplot2)` in the same code. R waits for it with JSPI, on the page
+and in a worker alike, so it needs `evalAsync`; in plain `eval` it is an R error that says so. The progress
+is printed where R's output goes. Example "packages: installed from R" of the demo.
+
 Limits: nothing is removed or updated; a package whose library is already loaded cannot be replaced.
 Help pages and other files R does not need at run time are unpacked too. With the threaded runtime the
 install and `library()` are tested; code of an installed package that runs on another thread is not.
@@ -171,9 +177,11 @@ worker dispatches them on the OffscreenCanvas, which is an `EventTarget`. So
 copied: `offsetX/Y`, `clientX/Y`, `movementX/Y`, `button(s)`, `key`, `code`, modifiers, `deltaX/Y`;
 `preventDefault()` does nothing).
 
-Not there in a worker: the DOM (`js$document` is only the stand-in, no `js$Image`: the example
-"packages: ggplot2" paints its SVG through an `Image` and fails), `window`, and values of R cannot be
-sent to the page (the page gets R's output, not the value of the code).
+Not there in a worker: the DOM (`js$document` is only the stand-in, there is no `js$Image`;
+`js_new(js$Image)` says "`js$Image` is not a JavaScript function"), `window`, and values of R cannot be
+sent to the page (the page gets R's output, not the value of the code). The demo therefore offers each
+example only where it fits: "packages: ggplot2" (paints an SVG through an `Image`) with R on the page,
+"long computation" in a worker. The tests run every example that a mode offers.
 
 ## Limits
 

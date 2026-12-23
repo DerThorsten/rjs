@@ -154,6 +154,9 @@ export async function createRjs({ env, threads = false, pthreadPoolSize, stdout,
   // dyn.load itself reports what is wrong. rjs.preloaded counts.
   rjs.preloaded = 0;
   rjs.preload = async (path) => void (rjs.preloaded += await loadLibraries(module, [path]).catch(() => 0));
+  const install = createInstall({ module, threads, installed, mambajs: new URL("./mambajs.js", import.meta.url).href });
+  // rjs_install of R (see rjs.R): the progress goes where R's output goes
+  rjs.install = async (specs, load) => (await install(specs, { load, log: stdout ?? console.log })).length;
   const evalR = rjs.eval; // an R function: parse and evaluate in the global environment
   const get = evalR("function(name) get(name, envir = globalenv())");
   const set = evalR("function(name, value) invisible(assign(name, as_r(value), envir = globalenv()))");
@@ -195,7 +198,7 @@ export async function createRjs({ env, threads = false, pthreadPoolSize, stdout,
      * installs conda packages (`["r-dplyr"]`) with what they need into the running R: `library(dplyr)` works
      * after it. Options: `channels`, `log` (a function that gets lines of progress). See install.js.
      */
-    install: createInstall({ module, threads, installed, mambajs: new URL("./mambajs.js", import.meta.url).href }),
+    install,
     /** the conda packages R has: those of the environment and the installed ones */
     installed,
     /** true for an R function or R value that JavaScript holds */

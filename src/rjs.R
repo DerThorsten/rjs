@@ -28,7 +28,13 @@ js <- .c("rjs_global")
 }
 
 # new f(...)
-js_new <- function(f, ...) .c("rjs_new", f, list(...))
+js_new <- function(f, ...) {
+  if (!is.function(f)) {
+    stop("js_new: `", deparse(substitute(f)), "` is not a JavaScript function (it is ",
+         if (is.null(f)) "undefined or null: not there in this JavaScript environment?" else class(f)[1], ")", call. = FALSE)
+  }
+  .c("rjs_new", f, list(...))
+}
 
 # R value -> JavaScript value that stays in JavaScript (array, object, function)
 as_js <- function(x) .c("rjs_as_js", x)
@@ -56,6 +62,22 @@ local({
   }, envir = baseenv())
   lockBinding("dyn.load", baseenv())
 })
+
+# Installs R packages from the conda channels into this R, with what they
+# need (R.install of the JavaScript API): rjs_install("ggplot2", "dplyr").
+# A name is that of the R package ("ggplot2" is the conda package r-ggplot2)
+# or a conda spec that starts with "r-". R waits for the downloads as
+# js_await does, so this needs code started with evalAsync. Returns the
+# number of conda packages that were installed.
+rjs_install <- function(..., load = TRUE) {
+  specs <- tolower(c(...))
+  specs <- ifelse(startsWith(specs, "r-"), specs, paste0("r-", specs))
+  if (!js_can_await()) {
+    stop("rjs_install cannot wait here: it needs a browser with JSPI and R code that was started with ",
+         "evalAsync (not from a JavaScript callback); or install with R.install() in JavaScript", call. = FALSE)
+  }
+  invisible(js_await(.c("rjs_internal", "install")(as_js(as.list(specs)), load)))
+}
 
 # a promise that resolves after `ms` milliseconds
 js_sleep <- function(ms) js_new(js$Promise, function(resolve, reject) js$setTimeout(resolve, ms))

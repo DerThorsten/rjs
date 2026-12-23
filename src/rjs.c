@@ -486,6 +486,14 @@ static SEXP c_preload(SEXP path) {
   return R_NilValue;
 }
 
+// A value the loader put on Module.rjs (rjs.install), for rjs.R
+EM_JS(int, js_internal, (const char* name), { return Module.rjs.add(Module.rjs[Module.rjs.str(name)]); });
+
+static SEXP c_internal(SEXP name) {
+  if (wrong_thread()) return R_NilValue;
+  return to_r(js_internal(CHAR(STRING_ELT(name, 0))), R_NilValue);
+}
+
 #ifdef __EMSCRIPTEN_PTHREADS__
 static void* thread_sum(void* arg) {
   double* v = arg; // v[0]: n, v[1]: the result
@@ -532,6 +540,7 @@ static const R_CallMethodDef routines[] = {
     {"rjs_can_await", (DL_FUNC)c_can_await, 0},
     {"rjs_await", (DL_FUNC)c_await, 1},
     {"rjs_preload", (DL_FUNC)c_preload, 1},
+    {"rjs_internal", (DL_FUNC)c_internal, 1},
     {"rjs_thread_test", (DL_FUNC)c_thread_test, 1},
     {NULL, NULL, 0}};
 

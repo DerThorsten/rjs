@@ -346,7 +346,7 @@ ctx$fillText(paste("dplyr", packageVersion("dplyr"), "from the conda channel"), 
 `,
         "packages: ggplot2": `# ggplot2 (a conda package, installed in this page) draws into R's svg
 # device, a file in the virtual file system; the browser paints that file
-# on the canvas.
+# on the canvas. (Only with R on the page: a worker has no Image.)
 library(ggplot2)
 
 p <- ggplot(mtcars, aes(wt, mpg, colour = factor(cyl))) +
@@ -368,14 +368,41 @@ image$onload <- function(event) {
   ctx$fillStyle <- "#fff"
   ctx$fillRect(0, 0, canvas$width, canvas$height)
   ctx$drawImage(image, 0, 0, canvas$width, canvas$height)
+  cat("the plot is on the canvas\\n")
 }
 image$src <- js$URL$createObjectURL(js_new(js$Blob, I(text), list(type = "image/svg+xml")))
 cat("ggplot2", as.character(packageVersion("ggplot2")), "drew", nchar(text), "characters of SVG\\n")
 `,
-        "long computation": `# Three seconds of work without a pause. With R on the page, the page can do
-# nothing else meanwhile: "page: 0 fps" in the header, no click is handled.
-# With "R in a worker" (the link in the header) R has a thread of its own,
-# the page stays alive and Stop ends R at once.
+        "packages: installed from R": `# R installs a conda package itself: rjs_install() solves, downloads and
+# loads it and R waits meanwhile (as in js_await). Then ggplot2 computes a
+# plot (points and a regression line), which is drawn on the canvas by hand.
+rjs_install("ggplot2")
+library(ggplot2)
+
+p <- ggplot(mtcars, aes(wt, mpg)) + geom_point() + geom_smooth(method = "lm", formula = y ~ x)
+built <- ggplot_build(p)
+points <- built$data[[1]]; line <- built$data[[2]]
+
+canvas <- js$document$getElementById("canvas")
+ctx <- canvas$getContext("2d")
+w <- canvas$width; h <- canvas$height
+sx <- function(x) 40 + (x - min(points$x)) / diff(range(points$x)) * (w - 80)
+sy <- function(y) h - 40 - (y - min(points$y)) / diff(range(points$y)) * (h - 80)
+ctx$fillStyle <- "#fff"
+ctx$fillRect(0, 0, w, h)
+ctx$fillStyle <- "#333"
+for (i in seq_len(nrow(points))) ctx$fillRect(sx(points$x[i]) - 3, sy(points$y[i]) - 3, 6, 6)
+ctx$strokeStyle <- "#36f"
+ctx$lineWidth <- 3
+ctx$beginPath()
+ctx$moveTo(sx(line$x[1]), sy(line$y[1]))
+ctx$lineTo(sx(line$x[nrow(line)]), sy(line$y[nrow(line)]))
+ctx$stroke()
+cat("ggplot2", as.character(packageVersion("ggplot2")), "computed", nrow(points), "points and a line\\n")
+`,
+        "long computation": `# Three seconds of work without a pause, in a worker: the page stays alive
+# ("page: 60 fps" in the header) and Stop ends R at once. (With R on the
+# page nothing else could happen meanwhile; the example is not offered there.)
 canvas <- js$document$getElementById("canvas")
 ctx <- canvas$getContext("2d")
 w <- canvas$width; h <- canvas$height
@@ -397,6 +424,9 @@ cat("worked for 3 seconds:", rounds, "rounds\\n")
       };
       // conda packages an example needs: installed before it runs
       const needs = { "packages: dplyr": "r-dplyr", "packages: ggplot2": "r-ggplot2" };
+      // examples that are offered in one mode only: R on the page, or in a worker
+      const only = { "packages: ggplot2": "page", "long computation": "worker" };
+      for (const [name, mode] of Object.entries(only)) if (mode !== (inWorker ? "worker" : "page")) delete examples[name];
 
       // ---- editor: CodeMirror 6 from a CDN, a textarea if that fails -------
       let getCode, setCode;
@@ -484,8 +514,9 @@ cat("worked for 3 seconds:", rounds, "rounds\\n")
           ...info,
           installed,
           evalAsync: (code) => call("run", { code }),
-          install: async (specs) => {
-            const result = await call("install", { specs });
+          evalSync: (code) => call("run", { code, sync: true }),
+          install: async (specs, { load } = {}) => {
+            const result = await call("install", { specs, load });
             installed.length = result.installed;
             return { length: result.added };
           },
@@ -528,6 +559,7 @@ cat("worked for 3 seconds:", rounds, "rounds\\n")
           if (error.message !== "Error: interrupted") print("Error: " + error.message, "error");
           else if (id === run) print("(stopped)", "stderr");
         }
+        window.demo.finished = (window.demo.finished ?? 0) + 1; // (for the tests)
       }
 
       // ---- start --------------------------------------------------------------

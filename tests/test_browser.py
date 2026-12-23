@@ -130,6 +130,7 @@ def demo(page, url, threads, checks):
     checks.check("packages: status line", "conda packages" in page.inner_text("#status"), page.inner_text("#status"))
     page.select_option("#examples", "packages: ggplot2")
     checks.check("packages: ggplot2 is installed and draws", wait_output("characters of SVG", TIMEOUT), page.evaluate(output))
+    checks.check("packages: the browser paints the plot", wait_output("the plot is on the canvas"), page.evaluate(output))
     print("     " + "\n     ".join(line for line in page.evaluate(output).splitlines() if line.startswith(("solved", "done"))))
     corner = "Array.from(document.getElementById('canvas').getContext('2d').getImageData(1, 1, 1, 1).data)"
     try:
@@ -140,6 +141,15 @@ def demo(page, url, threads, checks):
     page.fill("#packages", "r-this-package-does-not-exist")
     page.click("#install")
     checks.check("packages: an unknown package is an error", wait_output("Error:", 60_000), page.evaluate(output))
+    names = page.evaluate("Array.from(document.getElementById('examples').options, (o) => o.value)")
+    checks.check("examples: the long computation is not offered on the page", "long computation" not in names, names)
+    if page.evaluate("window.demo.R.jspi"):
+        run('rjs_install("stringi")\nlibrary(stringi)\ncat(stri_reverse("R dellatsni"), "\\n")')
+        checks.check("packages: rjs_install in R code, then library()", wait_output("installed R", TIMEOUT), page.evaluate(output))
+        run('rjs_install("this-package-does-not-exist")')
+        checks.check("packages: rjs_install of an unknown package is an R error", wait_output("Error:", 60_000), page.evaluate(output))
+    message = page.evaluate("(() => { try { window.demo.R.eval('rjs_install(\"stringi\")'); return 'no error'; } catch (e) { return e.message; } })()")
+    checks.check("packages: rjs_install in eval says that it needs evalAsync", "evalAsync" in message, message)
 
     # async
     if page.evaluate("window.demo.R.jspi"):
@@ -229,6 +239,21 @@ def worker(page, url, threads, checks):
     # conda packages (R.install runs in the worker)
     page.select_option("#examples", "packages: dplyr")
     checks.check("worker: packages are installed and used", wait_output("A tibble: 3", TIMEOUT), page.evaluate(output))
+    names = page.evaluate("Array.from(document.getElementById('examples').options, (o) => o.value)")
+    checks.check("worker: the example that needs an Image is not offered", "packages: ggplot2" not in names, names)
+    # without JSPI (R.eval): library() loads the shared libraries synchronously
+    page.evaluate("window.demo.R.install(['r-stringi'], { load: false })")
+    page.evaluate("document.getElementById('output').textContent = ''")
+    page.evaluate("window.demo.R.evalSync('library(stringi); cat(stri_reverse(\"cnys dedaol\"), \"\\\\n\")')")
+    checks.check("worker: library() in R.eval loads synchronously", wait_output("loaded sync"), page.evaluate(output))
+    if jspi:
+        page.select_option("#examples", "packages: installed from R")
+        checks.check("worker: rjs_install in R code, then library(ggplot2)", wait_output("points and a line", TIMEOUT), page.evaluate(output))
+        print("     " + "\n     ".join(line for line in page.evaluate(output).splitlines() if line.startswith(("solved", "done"))))
+        checks.check("worker: the plot is on the canvas", pixel(1, 1) == [255, 255, 255, 255], pixel(1, 1))
+    # what is not there in a worker is named
+    run("image <- js_new(js$Image)")
+    checks.check("worker: js_new says what is not a constructor", wait_output("`js$Image` is not a JavaScript function"), page.evaluate(output))
 
     # Stop ends the worker, also one that never returns
     run("repeat {}")
@@ -242,6 +267,49 @@ def worker(page, url, threads, checks):
     run('ctx <- js$canvas$getContext("2d")\nctx$fillStyle <- "rgb(0, 255, 0)"\nctx$fillRect(0, 0, 480, 360)\ncat("alive again\\n")')
     checks.check("worker: the new R runs code", wait_output("alive again"), page.evaluate(output))
     checks.check("worker: and draws on the new canvas", pixel(10, 10) == [0, 255, 0, 255], pixel(10, 10))
+
+
+def visit(browser, url, query, checks):
+    """What a visitor does, in a new profile (no cache, no service worker): every example, Run again, Stop.
+    An uncaught error, a console error, a failed request or an error in the output fails."""
+    label = f"visit {query or '(default)'}"
+    context = browser.new_context()
+    page = context.new_page()
+    problems = []
+    page.on("pageerror", lambda error: problems.append(f"uncaught: {error}"))
+    page.on("console", lambda message: message.type == "error" and problems.append(f"console: {message.text}"))
+    page.on("requestfailed", lambda request: problems.append(f"request failed: {request.url} {request.failure}"))
+    page.on("response", lambda response: response.status >= 400 and problems.append(f"{response.status}: {response.url}"))
+
+    def wait_run(before, seconds):
+        try:
+            page.wait_for_function(f"(window.demo.finished ?? 0) > {before}", timeout=seconds * 1000)
+            return True
+        except Exception:
+            return False
+
+    try:
+        page.goto(url + query)
+        page.wait_for_function("window.demo && window.demo.ready", timeout=TIMEOUT)
+        wait_run(0, 30)
+        for name in page.evaluate("Array.from(document.getElementById('examples').options, (o) => o.value)"):
+            ends = name != "async: await"  # (that one runs until Stop)
+            before = page.evaluate("window.demo.finished ?? 0")
+            page.select_option("#examples", name)
+            ran = wait_run(before, 180 if name.startswith("packages") else 30) or not ends
+            before = page.evaluate("window.demo.finished ?? 0")
+            page.click("#run")
+            again = wait_run(before, 30) or not ends
+            time.sleep(1 if ends else 3)
+            errors = page.evaluate("Array.from(document.querySelectorAll('#output .error'), (e) => e.textContent)")
+            text = page.evaluate("document.getElementById('output').textContent")
+            checks.check(f"{label}: example '{name}', and Run again", ran and again and not errors, errors or text[-300:])
+            page.click("#stop")
+            page.wait_for_function("!document.getElementById('run').disabled", timeout=TIMEOUT)
+        checks.check(f"{label}: no uncaught error, console error or failed request", not problems, "\n".join(problems[:20]))
+    except Exception as error:  # noqa: BLE001
+        checks.check(f"{label}: the visit", False, f"{error}\n" + "\n".join(problems[:20]))
+    context.close()
 
 
 def main():
@@ -260,6 +328,8 @@ def main():
                 bridge(page, base, threads, checks, "install")
             demo(page, demo_url or f"{base}/site/index.html", threads, checks)
             worker(page, demo_url or f"{base}/site/index.html", threads, checks)
+            for query in ("?threads=1", "?threads=1&worker=1") if threads else ("", "?worker=1"):
+                visit(browser, demo_url or f"{base}/site/index.html", query, checks)
         finally:
             browser.close()
             server.shutdown()

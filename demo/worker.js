@@ -18,13 +18,14 @@ const calls = {
     return { jspi: R.jspi, version: R.eval("paste(R.version$major, R.version$minor, sep = '.')"), installed: R.installed.length };
   },
   // (the value of the code stays here: an R function cannot be sent)
-  async run({ code }) {
+  // (sync: with R.eval, where R cannot wait; for the tests)
+  async run({ code, sync }) {
     R.interrupt();
     reset();
-    await R.evalAsync(code);
+    sync ? R.eval(code) : await R.evalAsync(code);
   },
-  async install({ specs }) {
-    const added = await R.install(specs, { log: print("stderr") });
+  async install({ specs, load }) {
+    const added = await R.install(specs, { log: print("stderr"), load });
     return { added: added.length, installed: R.installed.length };
   },
   event: (fields) => canvas && dispatchCanvasEvent(canvas, fields),
