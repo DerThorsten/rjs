@@ -15,6 +15,6 @@
     "dist/rjs-runtime.mt.js",
     "dist/rjs-runtime.mt.wasm"
   ],
-  "license": "GPL-3.0-or-later",
+  "license": "MIT",
   "repository": "github:DerThorsten/rjs"
 }
