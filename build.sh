@@ -26,7 +26,7 @@ emcc src/rjs.c -o dist/$name.js \
     -sMAIN_MODULE=1 -sERROR_ON_UNDEFINED_SYMBOLS=0 -lc++ -lc++abi \
     -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web,worker,node \
     -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=5MB -sFORCE_FILESYSTEM=1 \
-    -sEXPORTED_RUNTIME_METHODS=FS,ENV,stringToNewUTF8,LDSO,loadDynamicLibrary,addRunDependency,removeRunDependency \
+    -sEXPORTED_RUNTIME_METHODS=FS,ENV,stringToNewUTF8,LDSO,promiseMap,wasmExports,addRunDependency,removeRunDependency \
     --embed-file src/rjs.R@/rjs/rjs.R \
     $flags
 

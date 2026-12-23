@@ -3,36 +3,46 @@
 // main module and loads their shared libraries. The logic is mambajs's; this
 // only says what the module is. The same file in rjs, cppjs and luajs.
 //
-// The module must export the runtime methods FS, LDSO, loadDynamicLibrary,
-// addRunDependency and removeRunDependency, and the root of its file system
-// is the conda prefix.
+// The module must be a main module (-sMAIN_MODULE=1) that exports the runtime
+// methods FS, LDSO, promiseMap, stringToNewUTF8, wasmExports, addRunDependency
+// and removeRunDependency, and the root of its file system is the conda prefix.
 
 export const CHANNELS = ["https://prefix.dev/emscripten-forge/7x-experimental", "https://prefix.dev/conda-forge"];
 
-// Loads shared libraries (paths in the file system) now, asynchronously: when
-// the language loads one later (dlopen, synchronous) it is there already. A
-// browser's main thread cannot compile a large library synchronously.
+// Loads shared libraries (paths in the file system) now, asynchronously, with
+// the C library's dlopen (so threads get them too): when the language loads
+// one later (dlopen, synchronous) it is there already. A browser's main thread
+// cannot compile a large library synchronously.
 // (Not mambajs's loadSharedLibs: it loads a library by its file name with the
 // flag `fs`, which emscripten 7 no longer has, and needs getDylinkMetadata,
 // which emscripten 7 does not export.)
 // Libraries in /lib are loaded globally and are also known by their file name,
 // as a library that needs them asks for them.
-async function loadLibraries(module, paths) {
-  const { FS, LDSO } = module;
+async function loadLibraries(module, paths, log) {
+  const { FS, LDSO, wasmExports } = module;
+  const RTLD_NOW = 2, RTLD_GLOBAL = 256;
   const shared = (path) => /^\/lib\/[^/]+$/.test(path);
-  const done = new Set();
+  let count = 0;
   for (const path of paths.sort((a, b) => shared(b) - shared(a))) {
     const real = FS.lookupPath(path, { follow: true }).path; // libx.so -> libx.so.1: one library
     const name = path.slice(path.lastIndexOf("/") + 1);
-    const known = LDSO.loadedLibsByName[real] ?? (shared(path) ? LDSO.loadedLibsByName[name] : undefined);
-    if (!known) {
-      await module.loadDynamicLibrary(real, { loadAsync: true, nodelete: true, allowUndefined: true, global: shared(path) });
-      done.add(real);
+    if (!LDSO.loadedLibsByName[real] && !(shared(path) && LDSO.loadedLibsByName[name])) {
+      const file = module.stringToNewUTF8(real);
+      const promise = wasmExports.emscripten_dlopen_promise(file, RTLD_NOW | (shared(path) ? RTLD_GLOBAL : 0));
+      try {
+        await module.promiseMap.get(promise).promise;
+        count++;
+      } catch (error) {
+        log(`${path} could not be loaded${error ? ": " + error : ""}`);
+      }
+      module.promiseMap.free(promise);
+      wasmExports.free(file);
     }
-    LDSO.loadedLibsByName[path] ??= LDSO.loadedLibsByName[real] ?? known;
-    if (shared(path)) LDSO.loadedLibsByName[name] ??= LDSO.loadedLibsByName[path];
+    const dso = LDSO.loadedLibsByName[real] ?? LDSO.loadedLibsByName[name];
+    if (dso) LDSO.loadedLibsByName[path] ??= dso;
+    if (dso && shared(path)) LDSO.loadedLibsByName[name] ??= dso;
   }
-  return done.size;
+  return count;
 }
 
 /**
@@ -81,7 +91,7 @@ export function createInstall({ module, threads = false, installed = [], mambajs
         log(`${seconds()} s  ${p.name} ${p.version} ${p.build} (${((p.size ?? 0) / 1e6).toFixed(2)} MB)`);
       })
     );
-    const count = await loadLibraries(module, Object.values(libs).flat());
+    const count = await loadLibraries(module, Object.values(libs).flat(), log);
     log(`done in ${seconds()} s${count ? `, ${count} shared libraries loaded` : ""}`);
     const added = packages.map(([, p]) => ({ name: p.name, version: p.version, build: p.build, size: p.size, seconds: p.seconds }));
     installed.push(...added);
